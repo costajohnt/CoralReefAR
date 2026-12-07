@@ -29,6 +29,6 @@
   "devDependencies": {
     "three": "^0.187.0",
     "@types/three": "^0.187.0",
-    "@types/node": "^26.6.6"
+    "@types/node": "^26.6.11"
   }
 }
