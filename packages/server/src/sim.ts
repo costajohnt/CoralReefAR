@@ -60,15 +60,22 @@ export class SimWorker {
 
   /**
    * One pass per live room. `main` always steps, and first, as it did before
-   * rooms (#113); any other room is skipped while it is archived or empty.
+   * rooms (#113). Any other room is skipped while archived, or once it is
+   * empty and its saved ecosystem says so; an error there stops only that room.
    */
   tick(): SimDelta[] {
     const now = this.clock();
     const updates: SimDelta[] = [];
     for (const room of this.db.storage.rooms.list()) {
       const db = this.db.forRoom(room.id);
-      if (room.id !== MAIN_ROOM_ID && (room.archivedAt !== null || db.countLivePolyps() === 0)) continue;
-      updates.push(...this.tickRoom(db, now));
+      if (room.id === MAIN_ROOM_ID) {
+        updates.push(...this.tickRoom(db, now));
+      } else if (room.archivedAt === null) {
+        guarded('sim_tick', () => {
+          if (db.countLivePolyps() === 0 && !db.getEcosystem()?.polypCount) return;
+          updates.push(...this.tickRoom(db, now));
+        }, this.onError);
+      }
     }
 
     // Prune aged deltas every tick (even when nothing grew) so sim_state stays
@@ -160,7 +167,9 @@ export class SnapshotWorker {
     for (const room of this.db.storage.rooms.list()) {
       const db = this.db.forRoom(room.id);
       if (room.id === MAIN_ROOM_ID) mainId = this.takeRoom(db);
-      else if (room.archivedAt === null && polypsChanged(db)) this.takeRoom(db);
+      else if (room.archivedAt === null) {
+        guarded('snapshot', () => { if (polypsChanged(db)) this.takeRoom(db); }, this.onError);
+      }
     }
     return mainId;
   }

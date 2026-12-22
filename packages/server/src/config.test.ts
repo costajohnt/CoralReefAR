@@ -27,6 +27,10 @@ test('config: malformed rate-limit knobs fail loud instead of disabling the limi
   }
 });
 
+test('config: a bad WS_MAX_CLIENTS is named, not the per-room cap derived from it', () => {
+  assert.match(bootWith({ WS_MAX_CLIENTS: 'abc' }).stderr, /WS_MAX_CLIENTS must be/);
+});
+
 test('config: valid rate-limit knobs boot', () => {
   const r = bootWith({ RATE_LIMIT_MAX: '1', RATE_LIMIT_IP_MAX: '50', QUEST_RATE_LIMIT_MAX: '0', READ_RATE_LIMIT_PER_MIN: '300', RATE_LIMIT_WINDOW_MS: '3600000' });
   assert.equal(r.status, 0, r.stderr);

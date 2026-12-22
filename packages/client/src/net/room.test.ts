@@ -109,6 +109,9 @@ describe('room refusals', () => {
     await expect(fetchTree()).rejects.toBeInstanceOf(RoomError);
     reply(403, 'room_archived');
     await expect(submitPolyp(polyp)).rejects.toThrowError(/archived/);
+    for (const call of [() => undoPolyp(1), () => resetTree(), () => deleteTreePolyp(1)]) {
+      await expect(call()).rejects.toBeInstanceOf(RoomError);
+    }
     reply(409, 'room_full');
     await expect(submitTreePolyp(piece)).rejects.toThrowError(/full/);
   });

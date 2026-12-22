@@ -233,9 +233,13 @@ export class App {
       // Must surface via #status (visible on start) rather than #hint, which
       // lives inside the still-hidden picker until the anchor is found.
       console.error('Failed to load reef', e);
-      this.setStatus(e instanceof RoomError
-        ? e.message
-        : 'Could not load the reef. Check your connection and refresh.');
+      if (e instanceof RoomError) {
+        // Kept in front of later statuses ("Tap a spot…"), which would hide it.
+        this.statusPrefix = `${e.message} `;
+        this.setStatus('');
+      } else {
+        this.setStatus('Could not load the reef. Check your connection and refresh.');
+      }
     }
   }
 

@@ -61,7 +61,7 @@ export const config = {
   // Most of those connections any one room other than `main` may hold, so a
   // busy room can't starve the rest (#113). 0 = no per-room cap.
   wsMaxClientsPerRoom: Number(
-    process.env.WS_MAX_CLIENTS_PER_ROOM ?? Math.floor(Number(process.env.WS_MAX_CLIENTS ?? 1000) / 4),
+    process.env.WS_MAX_CLIENTS_PER_ROOM ?? Math.ceil(Number(process.env.WS_MAX_CLIENTS ?? 1000) / 4),
   ),
   // Rooms (#113). MAX_ROOMS counts every room, archived ones and `main`
   // included. ROOM_MAX_POLYPS caps live reef polyps and, separately, live tree
@@ -116,6 +116,13 @@ if (!Number.isInteger(config.rateLimitWindowMs) || config.rateLimitWindowMs <= 0
   );
 }
 
+if (!Number.isInteger(config.wsMaxClients) || config.wsMaxClients < 0) {
+  throw new Error(
+    `WS_MAX_CLIENTS must be a non-negative integer (0 = unlimited), ` +
+      `got ${JSON.stringify(process.env.WS_MAX_CLIENTS)}`,
+  );
+}
+
 for (const [name, value] of [
   ['RATE_LIMIT_MAX', config.rateLimitMax],
   ['RATE_LIMIT_IP_MAX', config.rateLimitIpMax],
@@ -153,13 +160,6 @@ if (!Number.isInteger(config.undoRateLimitPerMin) || config.undoRateLimitPerMin 
   throw new Error(
     `UNDO_RATE_LIMIT_PER_MIN must be a non-negative integer (0 = off), ` +
       `got ${JSON.stringify(process.env.UNDO_RATE_LIMIT_PER_MIN)}`,
-  );
-}
-
-if (!Number.isInteger(config.wsMaxClients) || config.wsMaxClients < 0) {
-  throw new Error(
-    `WS_MAX_CLIENTS must be a non-negative integer (0 = unlimited), ` +
-      `got ${JSON.stringify(process.env.WS_MAX_CLIENTS)}`,
   );
 }
 
