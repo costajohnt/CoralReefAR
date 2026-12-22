@@ -5,6 +5,7 @@ import { AttachIndicators } from './tree/indicators.js';
 import { TreePlacement } from './tree/placement.js';
 import { installUnderwaterLighting } from './tree/scene.js';
 import { fetchTree, hideAdminOnlyControls, TreeSocket, defaultTreeWsUrl } from './tree/api.js';
+import { RoomError, roomQuery } from './net/room.js';
 import { TreePicker, TREE_VARIANTS } from './ui/treePicker.js';
 import { installSeaLife, type SeaLifeController } from './tree/seaLife.js';
 import { installSway } from './scene/currentSway.js';
@@ -253,7 +254,7 @@ export class TreeApp {
   private wireSocket(): void {
     const buildUrl = (): string => {
       if (this.apiBase) {
-        return this.apiBase.replace(/^http/, 'ws') + '/ws/tree';
+        return this.apiBase.replace(/^http/, 'ws') + '/ws/tree' + roomQuery();
       }
       return defaultTreeWsUrl();
     };
@@ -288,7 +289,7 @@ export class TreeApp {
       this.addPiecesAndRefresh(polyps);
     } catch (e) {
       console.error('[treeAr] Failed to load tree', e);
-      this.hintEl.textContent = 'Failed to load tree. Check the server.';
+      this.hintEl.textContent = e instanceof RoomError ? e.message : 'Failed to load tree. Check the server.';
     }
   }
 

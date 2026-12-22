@@ -46,7 +46,8 @@ export const EcosystemStateSchema = z.object({
 });
 
 export const ServerMessageSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('hello'), polypCount: z.number(), serverTime: z.number() }),
+  // `room` is the joined room's slug (#113); absent from older servers.
+  z.object({ type: z.literal('hello'), polypCount: z.number(), serverTime: z.number(), room: z.string().optional() }),
   z.object({ type: z.literal('polyp_added'), polyp: PublicPolypSchema }),
   z.object({ type: z.literal('polyp_removed'), id: z.number() }),
   z.object({
@@ -85,7 +86,7 @@ export const PublicTreePolypSchema = z.object({
 });
 
 export const TreeServerMessageSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('tree_hello'), polypCount: z.number(), serverTime: z.number() }),
+  z.object({ type: z.literal('tree_hello'), polypCount: z.number(), serverTime: z.number(), room: z.string().optional() }),
   z.object({ type: z.literal('tree_polyp_added'), polyp: PublicTreePolypSchema }),
   z.object({ type: z.literal('tree_polyp_removed'), id: z.number() }),
   z.object({ type: z.literal('tree_reset') }),

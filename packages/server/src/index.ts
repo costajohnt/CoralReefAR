@@ -1,7 +1,8 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
+import { MAIN_ROOM_SLUG, WS_ROOM_NOT_FOUND } from '@reef/shared';
 import { resolve as resolvePath } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +23,7 @@ import { TreeDb } from './tree/db.js';
 import { registerTreeRoutes } from './tree/routes.js';
 import { seedRootIfEmpty } from './tree/seed.js';
 import { Presence } from './presence.js';
+import type { Room } from './rooms.js';
 
 export interface MakeServerOptions {
   dbPath?: string;
@@ -61,9 +63,9 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
 
   const storage = new Storage(dbPath);
   const db = new ReefDb(storage);
-  const hub = new Hub(config.wsMaxClients);
+  const hub = new Hub(config.wsMaxClients, config.wsMaxClientsPerRoom);
   const treeDb = new TreeDb(storage);
-  const treeHub = new Hub(config.wsMaxClients);
+  const treeHub = new Hub(config.wsMaxClients, config.wsMaxClientsPerRoom);
   const presence = (opts.presence ?? config.presenceEnabled)
     ? new Presence({ maxVisitors: config.presenceMaxVisitors })
     : null;
@@ -109,6 +111,9 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
       'seeded first-boot tree root',
     );
   }
+  for (const room of storage.rooms.list()) {
+    if (room.archivedAt === null) seedRootIfEmpty(treeDb.forRoom(room.id));
+  }
   registerTreeRoutes(app, treeDb, treeHub);
 
   // Optional static hosting: serves the built Vite bundle out of the same
@@ -124,9 +129,20 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
     }
   }
 
+  // `?room=<slug>` picks the channel; no param is `main` (#113). An unknown room
+  // is refused with a code that tells the client not to retry.
+  const wsRoom = (req: FastifyRequest, sock: { close(code: number, reason: string): void }): Room | null => {
+    const slug = (req.query as { room?: string | string[] }).room || MAIN_ROOM_SLUG;
+    const room = typeof slug === 'string' ? storage.rooms.get(slug) : null;
+    if (!room) sock.close(WS_ROOM_NOT_FOUND, 'room_not_found');
+    return room;
+  };
+
   // @fastify/websocket v10 hands the handler the ws.WebSocket directly — v7/v8
   // wrapped it in `{ socket }` but that indirection is gone.
-  app.get('/ws', { websocket: true }, (sock) => {
+  app.get('/ws', { websocket: true }, (sock, req) => {
+    const room = wsRoom(req, sock);
+    if (!room) return;
     const ws = sock as unknown as {
       readyState: number;
       send: (data: string) => void;
@@ -136,20 +152,23 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
       close?(code?: number, reason?: string): void;
     };
     // add() closes the socket and returns false when the hub is at capacity.
-    if (!hub.add(ws)) return;
+    if (!hub.add(ws, room.id)) return;
     // Inbound frames are ignored entirely unless presence is on.
     if (presence) {
-      sock.on('message', (data: Buffer) => presence.handleFrame(ws, data));
+      sock.on('message', (data: Buffer) => presence.handleFrame(ws, data, room.id));
       ws.on('close', () => presence.remove(ws));
     }
     ws.send(JSON.stringify({
       type: 'hello',
-      polypCount: db.listPublicPolyps().length,
+      polypCount: db.forRoom(room.id).countLivePolyps(),
       serverTime: Date.now(),
+      room: room.slug,
     }));
   });
 
-  app.get('/ws/tree', { websocket: true }, (sock) => {
+  app.get('/ws/tree', { websocket: true }, (sock, req) => {
+    const room = wsRoom(req, sock);
+    if (!room) return;
     const ws = sock as unknown as {
       readyState: number;
       send: (data: string) => void;
@@ -157,11 +176,12 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
       ping?(): void;
       terminate?(): void;
     };
-    if (!treeHub.add(ws)) return;
+    if (!treeHub.add(ws, room.id)) return;
     ws.send(JSON.stringify({
       type: 'tree_hello',
-      polypCount: treeDb.listLive().length,
+      polypCount: treeDb.forRoom(room.id).countLive(),
       serverTime: Date.now(),
+      room: room.slug,
     }));
   });
 

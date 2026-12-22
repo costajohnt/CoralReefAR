@@ -1,6 +1,7 @@
 import type { Object3D } from 'three';
 import { GLB_MIME, buildGlb, describeReef, type PolypExportDesc } from './glb.js';
 import { downloadBlob } from '../ui/download.js';
+import { roomSuffix } from '../net/room.js';
 
 /**
  * Largest reef we'll build on the main thread when the worker is missing or
@@ -90,7 +91,7 @@ export async function exportReefGlb(
 }
 
 export function glbFilename(now = new Date()): string {
-  return `coral-reef-${now.toISOString().slice(0, 10)}.glb`;
+  return `coral-reef${roomSuffix()}-${now.toISOString().slice(0, 10)}.glb`;
 }
 
 /** Hand the GLB to the browser as a file download. */

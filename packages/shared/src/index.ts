@@ -11,3 +11,4 @@ export * from './tree/schema.js';
 export * from './tree/ws.js';
 export * from './owner.js';
 export * from './ecosystem.js';
+export * from './rooms.js';

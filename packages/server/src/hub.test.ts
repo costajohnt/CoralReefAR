@@ -49,7 +49,7 @@ test('hub: caps concurrent clients and refuses over the limit', () => {
   assert.equal(hub.size(), 2);
   assert.equal(c.readyState, 3); // close() set it to CLOSED
   // The refused socket gets no broadcasts.
-  hub.broadcast({ type: 'polyp_removed', id: 1 });
+  hub.broadcast({ type: 'polyp_removed', id: 1 }, 1);
   assert.equal(c.sent.length, 0);
   assert.equal(a.sent.length, 1);
 });
@@ -89,7 +89,7 @@ test('hub: broadcast reaches all open clients', () => {
   hub.add(a);
   hub.add(b);
 
-  hub.broadcast({ type: 'polyp_removed', id: 42 });
+  hub.broadcast({ type: 'polyp_removed', id: 42 }, 1);
 
   assert.equal(a.sent.length, 1);
   assert.equal(b.sent.length, 1);
@@ -107,7 +107,7 @@ test('hub: broadcast skips clients that are not OPEN', () => {
   hub.add(connecting);
   hub.add(closing);
 
-  hub.broadcast({ type: 'polyp_removed', id: 1 });
+  hub.broadcast({ type: 'polyp_removed', id: 1 }, 1);
 
   assert.equal(open.sent.length, 1);
   assert.equal(connecting.sent.length, 0);
@@ -145,7 +145,7 @@ test('hub: a send failure on one client does not abort broadcast to others and e
   hub.add(healthy);
   assert.equal(hub.size(), 2);
 
-  hub.broadcast({ type: 'polyp_removed', id: 1 });
+  hub.broadcast({ type: 'polyp_removed', id: 1 }, 1);
 
   assert.equal(healthy.sent.length, 1, 'healthy client still receives');
   assert.equal(hub.size(), 1, 'throwing client was evicted');

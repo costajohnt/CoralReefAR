@@ -1,4 +1,5 @@
 import type { SnapshotMeta } from './player.js';
+import { roomSuffix } from '../net/room.js';
 
 export interface VideoExportDom {
   recordBtn: HTMLButtonElement;
@@ -27,7 +28,7 @@ export interface VideoExportDeps {
 
 export function videoFilename(mimeType: string, now = new Date()): string {
   const ext = mimeType.startsWith('video/mp4') ? 'mp4' : 'webm';
-  return `reef-timelapse-${now.toISOString().slice(0, 10)}.${ext}`;
+  return `reef-timelapse${roomSuffix()}-${now.toISOString().slice(0, 10)}.${ext}`;
 }
 
 const IDLE_LABEL = 'Record the timelapse as a video';

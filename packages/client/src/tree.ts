@@ -22,6 +22,7 @@ import { TreeReef } from './tree/reef.js';
 import { AttachIndicators } from './tree/indicators.js';
 import { TreePlacement } from './tree/placement.js';
 import { fetchTree, TreeSocket, defaultTreeWsUrl, hideAdminOnlyControls } from './tree/api.js';
+import { RoomError, roomLabel, roomQuery } from './net/room.js';
 import { TREE_VARIANTS, TreePicker } from './ui/treePicker.js';
 import { computeOrbitPose } from './playground/autoOrbit.js';
 import { installSeaLife } from './tree/seaLife.js';
@@ -260,7 +261,8 @@ resize();
 // ------------------------------------------------------------------
 (async () => {
   try {
-    const { polyps, adminGated } = await fetchTree(config.apiBase);
+    const { polyps, adminGated, room } = await fetchTree(config.apiBase);
+    if (room) modeBadge.textContent += ` · ${roomLabel(room)}`;
     hideAdminOnlyControls(adminGated);
     addPiecesAndRefresh(polyps);
     if (config.mode === 'interactive') {
@@ -270,7 +272,7 @@ resize();
     }
   } catch (e) {
     console.error('[tree] Failed to load tree', e);
-    hintEl.textContent = 'Failed to load tree. Check the server.';
+    hintEl.textContent = e instanceof RoomError ? e.message : 'Failed to load tree. Check the server.';
   }
 })();
 
@@ -279,7 +281,7 @@ resize();
 // ------------------------------------------------------------------
 function buildTreeWsUrl(): string {
   if (config.apiBase) {
-    return config.apiBase.replace(/^http/, 'ws') + '/ws/tree';
+    return config.apiBase.replace(/^http/, 'ws') + '/ws/tree' + roomQuery();
   }
   return defaultTreeWsUrl();
 }

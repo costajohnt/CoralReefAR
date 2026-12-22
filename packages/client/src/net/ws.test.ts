@@ -95,6 +95,14 @@ describe('ReefSocket', () => {
     expect(FakeWs.created).toHaveLength(3);
   });
 
+  test('a room that does not exist is not retried', () => {
+    const s = new ReefSocket('ws://t');
+    s.connect();
+    FakeWs.created[0]!.fire('close', { code: 4404 });
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWs.created).toHaveLength(1);
+  });
+
   test('backoff caps at 30s even after many failures', () => {
     const s = new ReefSocket('ws://t');
     s.connect();
