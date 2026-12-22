@@ -24,6 +24,7 @@ never published) and stays at `0.1.0` on purpose. See CONTRIBUTING for why.
 
 ### Fixed
 
+- On Quest, keeping the placement pinch closed until the reef has loaded no longer plants a coral.
 - One touch tap in the phone AR app no longer places the polyp preview twice (once for `touchend`, again for the synthesized `click`), which swapped its shape right after it appeared.
 - Pinching or twisting a polyp preview in the phone AR app now keeps the result when the two fingers lift one after the other. It used to reset the preview.
 

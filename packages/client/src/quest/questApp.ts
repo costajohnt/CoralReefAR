@@ -144,6 +144,8 @@ export class QuestApp {
     // don't accumulate across multiple Enter-MR cycles on the same app.
     this.placement.onAnchor((pose) => {
       this.pendingAnchorPose = pose;
+      // Still held when the reef finishes loading, this pinch must not plant.
+      this.rightPinchWas = true;
       this.setState('loading');
     });
   }
