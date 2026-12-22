@@ -38,6 +38,7 @@ vi.mock('./net/ws.js', () => ({
 }));
 
 import { App } from './app.js';
+import { fetchReef } from './net/api.js';
 import { Placement } from './placement.js';
 
 function fakeTracker() {
@@ -127,6 +128,33 @@ describe('App on the WebXR path (#116)', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(warn).toHaveBeenCalled();
     expect(renderer.calls).toEqual(['loop on', 'loop off']);
+    expect(renderer.setSize).toHaveBeenLastCalledWith(window.innerWidth, window.innerHeight, false);
+    expect(renderer.setSize).toHaveBeenCalledTimes(2); // construction, then the fallback
+  });
+
+  test('two fingers lifting one after the other end the gesture without a tap', async () => {
+    const tracker = await startApp();
+    tracker.place();
+    vi.advanceTimersByTime(600);
+    const touch = (type: string, touches: number): void => {
+      const at = { clientX: 100, clientY: 100 };
+      el('gl').dispatchEvent(Object.assign(new Event(type), { touches: Array(touches).fill(at), changedTouches: [at] }));
+    };
+    touch('touchstart', 2);
+    touch('touchend', 1);
+    touch('touchend', 0);
+    expect(handleTap).not.toHaveBeenCalled();
+    touch('touchend', 0);
+    expect(handleTap).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed reef load is still on screen after the reef is placed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(fetchReef).mockRejectedValueOnce(new Error('500'));
+    const tracker = await startApp();
+    await vi.advanceTimersByTimeAsync(0);
+    tracker.place();
+    expect(el('status').textContent).toMatch(/Could not load the reef/);
   });
 
   test('no fog: it would hide a reef on the floor 2 m away', async () => {

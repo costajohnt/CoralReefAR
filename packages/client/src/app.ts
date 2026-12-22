@@ -54,6 +54,7 @@ export class App {
   private running = false;
   // True on the WebXR path, where three's session loop drives loop().
   private xrLoop = false;
+  private loadFailed = false;
   // Previous frame of a two-finger gesture, or null when we aren't tracking one.
   private gesturePrev: TouchPair | null = null;
 
@@ -123,6 +124,9 @@ export class App {
         await xrTracker.destroy();
         this.renderer.setAnimationLoop(null);
         this.renderer.xr.enabled = false;
+        // three may have "restored" a canvas size it never saved (0x0).
+        this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+        this.onResize();
         xrTracker = null;
       }
     }
@@ -145,7 +149,10 @@ export class App {
       this.reef.anchor.visible = true;
       // The tap that placed the reef can still deliver its touchend and click.
       if (this.xrLoop) this.placementLockedUntil = Date.now() + 500;
-      this.setStatus('Tap a spot to place your polyp.');
+      // Placement statuses overwrite a load error, so say it again here.
+      this.setStatus(this.loadFailed
+        ? 'Could not load the reef. Check your connection and refresh.'
+        : 'Tap a spot to place your polyp.');
       this.picker.show();
     });
     this.tracker.onAnchorLost(() => {
@@ -228,6 +235,7 @@ export class App {
       this.installSwayOnNewMeshes();
       void this.mine?.load();
     } catch (e) {
+      this.loadFailed = true;
       // Without this, a failed fetch looks identical to an empty reef — new
       // visitors think nobody has planted and may plant a duplicate, or an
       // operator never sees that they've misconfigured CORS/DNS.
@@ -266,7 +274,9 @@ export class App {
     this.opts.canvas.addEventListener('touchend', (e) => {
       lastTouchEnd = e.timeStamp;
       // Skip taps that were part of a two-finger gesture.
-      if (e.touches.length > 0 || this.gesturePrev !== null) {
+      // Fingers rarely lift together: the gesture ends with the last one.
+      if (e.touches.length > 0) return;
+      if (this.gesturePrev !== null) {
         this.gesturePrev = null;
         return;
       }
