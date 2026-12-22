@@ -113,12 +113,14 @@ curl -X PATCH -H "$A" -H "$J" -d '{"writeLimit":20}' "$HOST/api/admin/rooms/demo
 
 - **Slugs** are 3 to 32 of `a-z`, `0-9` and `-`, and can't be changed later
   (printed QR codes and links depend on them). The title can.
-- **Archiving** makes a room read-only: it can still be viewed and moderated,
-  but nobody can plant, and it gets no sim ticks or snapshots. `main` can't be
+- **Archiving** makes a room read-only: it can still be viewed and its corals
+  moderated, but nobody can plant, and it gets no sim ticks or snapshots. To
+  change its tree, unarchive it first. `main` can't be
   archived. There's no delete.
 - **Plant limits:** `RATE_LIMIT_MAX` is one budget per visitor across all
   rooms. A room with a `writeLimit` (`0` = unlimited) counts on its own
-  instead. `RATE_LIMIT_IP_MAX` still applies everywhere, so a classroom behind
+  instead. Changing it re-counts the last window's plants, so visitors may gain
+  or lose budget elsewhere until the window passes. `RATE_LIMIT_IP_MAX` still applies everywhere, so a classroom behind
   one address may need it raised too.
 - **Snapshots:** `main` gets one every interval, as before; another room only
   when its corals changed. `SNAPSHOT_RETENTION_COUNT` applies per room.

@@ -280,6 +280,41 @@ describe('sim and snapshots per room', () => {
     await s.app.close();
   });
 
+  test('a room emptied by moderation gets one more step, so its ecosystem matches', async () => {
+    const s = await boot();
+    const p = add(s, 'demo', 0);
+    const worker = new SimWorker(s.db, s.hub, 1000);
+    const demo = s.db.forRoom(s.roomId('demo'));
+    worker.tick();
+    assert.equal(demo.getEcosystem()?.polypCount, 1);
+    demo.softDeletePolyp(p.id);
+    worker.tick();
+    assert.equal(demo.getEcosystem()?.polypCount, 0);
+    await s.app.close();
+  });
+
+  test('a broken room does not stop later rooms, pruning or snapshots', async () => {
+    const s = await boot();
+    add(s, 'demo', 0);
+    add(s, 'other', 0);
+    const main = add(s, 'main', 0);
+    s.db.insertSim({ polypId: main.id, kind: 'algae', params: {}, createdAt: 1 });
+    s.db.db.prepare("INSERT INTO ecosystem_state_v2 VALUES (?, 'not json', 1)").run(s.roomId('demo'));
+    const errors: unknown[] = [];
+    const sim = new SimWorker(s.db, s.hub, 1000, 1000);
+    sim.onError = (e) => errors.push(e);
+    sim.safeTick();
+    const snaps = new SnapshotWorker(s.db, 1000);
+    snaps.onError = (e) => errors.push(e);
+    snaps.safeTake();
+    assert.equal(errors.length, 2);
+    const other = s.db.forRoom(s.roomId('other'));
+    assert.equal(other.getEcosystem()?.polypCount, 1);
+    assert.equal(other.listSnapshots().length, 1);
+    assert.equal(s.db.listSim().length, 0, 'expired deltas were pruned');
+    await s.app.close();
+  });
+
   test('main snapshots every time; other rooms only after a change, with retention per room', async () => {
     const s = await boot();
     const worker = new SnapshotWorker(s.db, 1000, 2);

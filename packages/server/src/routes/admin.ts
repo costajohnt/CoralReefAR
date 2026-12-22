@@ -239,15 +239,19 @@ async function load() {
   const tok = $('tok').value;
   if (!tok) { alert('paste token first'); return; }
   const headers = { Authorization: 'Bearer ' + tok };
+  const slug = $('room').value;
   const [liveR, delR, roomsR] = await Promise.all([
     fetch(roomApi('/reef')),
     fetch(roomApi('/admin/deleted'), { headers }),
     fetch('/api/admin/rooms', { headers }),
   ]);
   if (!delR.ok || !roomsR.ok) { alert('auth failed: ' + delR.status); return; }
-  paintRooms((await roomsR.json()).rooms);
+  const rooms = (await roomsR.json()).rooms;
   const live = (await liveR.json()).polyps || [];
   const deleted = (await delR.json()).polyps || [];
+  // Another room was picked while this one loaded; its own load() paints it.
+  if ($('room').value !== slug) return;
+  paintRooms(rooms);
   $('liveCount').textContent = '(' + live.length + ')';
   $('delCount').textContent = '(' + deleted.length + ')';
   paint($('liveTable'), ['id','species','color','when',''], live.map(p => rowOf(p, 'delete', 'danger', del)));

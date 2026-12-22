@@ -58,6 +58,7 @@ export async function undoPolyp(id: number): Promise<void> {
   if (!headers[OWNER_HEADER]) throw new UndoError('no_owner');
   const r = await fetch(`${BASE}${roomApi(`/reef/polyp/${id}/undo`)}`, { method: 'POST', headers });
   if (r.ok) return;
+  await throwIfRoomError(r);
   const body = (await r.json().catch(() => ({}))) as { error?: string };
   throw new UndoError(body.error ?? `http_${r.status}`);
 }

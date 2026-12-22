@@ -49,6 +49,7 @@ export async function submitTreePolyp(input: TreePolypInput, apiBase = ''): Prom
 
 export async function resetTree(apiBase = ''): Promise<{ polyps: PublicTreePolyp[] }> {
   const r = await fetch(`${apiBase}${roomApi('/tree/reset')}`, { method: 'POST' });
+  await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');
     throw new Error(`resetTree ${r.status}${detail ? ` ${detail}` : ''}`);
@@ -58,6 +59,7 @@ export async function resetTree(apiBase = ''): Promise<{ polyps: PublicTreePolyp
 
 export async function deleteTreePolyp(id: number, apiBase = ''): Promise<void> {
   const r = await fetch(`${apiBase}${roomApi(`/tree/polyp/${id}`)}`, { method: 'DELETE' });
+  await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');
     throw new Error(`deleteTreePolyp ${r.status}${detail ? ` ${detail}` : ''}`);
