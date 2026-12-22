@@ -347,6 +347,37 @@ describe('QuestApp.onXRFrame orchestration', () => {
   });
 });
 
+describe('QuestApp placement pinch', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => ({
+      ok: true, status: init?.method === 'POST' ? 201 : 200,
+      json: async () => ({ polyps: [], sim: [], serverTime: Date.now() }),
+    })));
+    vi.stubGlobal('WebSocket', class { addEventListener(): void {} close(): void {} });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('held until the reef has loaded, it plants nothing; the next pinch does', async () => {
+    const hand = makeRightHand();
+    const { app, internal } = await bootToPendingAnchor(hand);
+    const createAnchor = vi.fn().mockResolvedValue({ anchorSpace: { kind: 'anchor' }, delete: vi.fn() });
+    hand.setGap(0.01); // never let go
+    internal.onXRFrame(makeFrame({ hand, createAnchor }));
+    await vi.waitFor(() => expect(app.state).toBe('interactive'));
+    const frameAt = (gap: number): void => { hand.setGap(gap); internal.onXRFrame(makeFrame({ hand })); };
+    const planting = (): unknown => (internal as unknown as { compose: unknown }).compose;
+    frameAt(0.01);
+    expect(planting()).toBeNull();
+    frameAt(0.1);
+    // Near the reef, so the pinch is within planting range.
+    hand.thumb = { x: ANCHOR_OFFSET.x + 0.2, y: 0.2, z: ANCHOR_OFFSET.z };
+    frameAt(0.01);
+    expect(planting()).not.toBeNull();
+    frameAt(0.1);
+    await vi.waitFor(() => expect(postCalls()).toHaveLength(1));
+  });
+});
+
 describe('QuestApp co-presence (#114)', () => {
   // Recording WebSocket: open, captures sends, lets the test push server frames.
   const sent: string[] = [];
