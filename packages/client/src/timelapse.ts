@@ -16,6 +16,7 @@ import {
 } from './timelapse/recorder.js';
 import { wireVideoExport } from './timelapse/videoExport.js';
 import { downloadBlob } from './ui/download.js';
+import { roomApi, throwIfRoomError } from './net/room.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const metaEl = document.getElementById('meta')!;
@@ -83,13 +84,14 @@ function applySnapshot(body: SnapshotBody): void {
 }
 
 async function loadList(): Promise<SnapshotMeta[]> {
-  const r = await fetch('/api/snapshots');
+  const r = await fetch(roomApi('/snapshots'));
+  await throwIfRoomError(r);
   if (!r.ok) throw new Error(`snapshots ${r.status}`);
   return r.json() as Promise<SnapshotMeta[]>;
 }
 
 async function loadSnapshot(id: number): Promise<SnapshotBody> {
-  const r = await fetch(`/api/snapshots/${id}`);
+  const r = await fetch(roomApi(`/snapshots/${id}`));
   if (!r.ok) throw new Error(`snapshot ${id}: ${r.status}`);
   const wrapper = await r.json() as { stateJson: string };
   return JSON.parse(wrapper.stateJson) as SnapshotBody;

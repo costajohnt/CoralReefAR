@@ -1,4 +1,5 @@
 import type { ServerMessage, TreeServerMessage } from '@reef/shared';
+import { MAIN_ROOM_ID } from './rooms.js';
 
 // ws library readyState values — see https://developer.mozilla.org/docs/Web/API/WebSocket/readyState
 const WS_OPEN = 1;
@@ -19,24 +20,29 @@ type WebSocket = {
   close?(code?: number, reason?: string): void;
 };
 
-interface LivenessState {
+interface ClientState {
   alive: boolean;
+  roomId: number;
 }
 
 export class Hub {
-  private clients = new Map<WebSocket, LivenessState>();
+  private clients = new Map<WebSocket, ClientState>();
   private heartbeat: NodeJS.Timeout | undefined;
 
   // 0 = unlimited. Bounds concurrent connections so a connection flood can't
   // exhaust memory / file descriptors before the heartbeat reaps idle sockets.
-  constructor(private readonly maxClients = 0) {}
+  // maxPerRoom keeps one busy room from using up the shared cap. `main` is
+  // exempt, so it is limited only by maxClients, as before rooms (#113).
+  constructor(private readonly maxClients = 0, private readonly maxPerRoom = 0) {}
 
   /**
-   * Register a socket. Returns false (and closes the socket) when the hub is at
-   * capacity, so the caller must skip its hello/setup on a false result.
+   * Register a socket in a room. Returns false (and closes the socket) when the
+   * hub or the room is at capacity, so the caller must skip its hello/setup on a false result.
    */
-  add(ws: WebSocket): boolean {
-    if (this.maxClients > 0 && this.clients.size >= this.maxClients) {
+  add(ws: WebSocket, roomId = MAIN_ROOM_ID): boolean {
+    const full = this.maxClients > 0 && this.clients.size >= this.maxClients;
+    const roomFull = roomId !== MAIN_ROOM_ID && this.maxPerRoom > 0 && this.size(roomId) >= this.maxPerRoom;
+    if (full || roomFull) {
       // At capacity: refuse with 1013 "Try Again Later" so clients can back off.
       // A refused socket is never added to the map, so the heartbeat won't reap
       // it — fall back to an abrupt terminate if close() is missing OR throws,
@@ -49,7 +55,7 @@ export class Hub {
       }
       return false;
     }
-    const state: LivenessState = { alive: true };
+    const state: ClientState = { alive: true, roomId };
     // The pong listener must be wired before join so we never miss the
     // first keepalive response. 'close' wired here for the same reason.
     ws.on('pong', () => { state.alive = true; });
@@ -60,9 +66,11 @@ export class Hub {
     return true;
   }
 
-  broadcast(msg: ServerMessage | TreeServerMessage): void {
+  /** Send to every client in one room. The room has no default, so no caller can forget it. */
+  broadcast(msg: ServerMessage | TreeServerMessage, roomId: number): void {
     const data = JSON.stringify(msg);
-    for (const ws of this.clients.keys()) {
+    for (const [ws, state] of this.clients) {
+      if (state.roomId !== roomId) continue;
       if (ws.readyState !== WS_OPEN) continue;
       // A single client's send failure (network hiccup, socket already torn
       // down between the readyState check and the send) must not abort the
@@ -75,8 +83,12 @@ export class Hub {
     }
   }
 
-  size(): number {
-    return this.clients.size;
+  /** Connected clients, in one room or (no argument) all of them. */
+  size(roomId?: number): number {
+    if (roomId === undefined) return this.clients.size;
+    let n = 0;
+    for (const state of this.clients.values()) if (state.roomId === roomId) n++;
+    return n;
   }
 
   startHeartbeat(intervalMs: number = HEARTBEAT_INTERVAL_MS): void {

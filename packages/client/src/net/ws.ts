@@ -1,4 +1,5 @@
-import { dispatchMessage, type MessageHandler, type ServerMessage } from '@reef/shared';
+import { WS_ROOM_NOT_FOUND, dispatchMessage, type MessageHandler, type ServerMessage } from '@reef/shared';
+import { roomQuery } from './room.js';
 
 /**
  * Reconnecting WebSocket with exponential backoff. Capped at 30s between
@@ -30,7 +31,11 @@ export class ReefSocket {
         },
       });
     });
-    this.ws.addEventListener('close', () => this.scheduleReconnect());
+    this.ws.addEventListener('close', (ev) => {
+      // The room doesn't exist, so retrying can't succeed.
+      if (ev.code === WS_ROOM_NOT_FOUND) this.closed = true;
+      this.scheduleReconnect();
+    });
     this.ws.addEventListener('error', () => this.ws?.close());
   }
 
@@ -56,5 +61,5 @@ export class ReefSocket {
 export function defaultWsUrl(): string {
   const l = window.location;
   const proto = l.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${l.host}/ws`;
+  return `${proto}://${l.host}/ws${roomQuery()}`;
 }

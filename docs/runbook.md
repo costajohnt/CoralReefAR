@@ -21,6 +21,10 @@ container environment for a self-hosted deploy):
 | `UNDO_RATE_LIMIT_PER_MIN` | `10` (default) | Per-IP token bucket on the owner undo route (`POST /api/reef/polyp/:id/undo`). `0` = off. |
 | `READ_CACHE_TTL_MS` | `1000` | Coalesce read scans within this window. `0` = off. |
 | `WS_MAX_CLIENTS` | `1000` (default) | Max concurrent WebSocket connections per hub (reef + tree counted separately). `0` = unlimited. |
+| `WS_MAX_CLIENTS_PER_ROOM` | `250` (default: a quarter of `WS_MAX_CLIENTS`) | Most of those connections one room may hold. Not applied to `main`. `0` = no per-room cap. |
+| `MAX_ROOMS` | `50` (default) | Most rooms that can exist, counting `main` and archived ones. |
+| `ROOM_MAX_POLYPS` | `5000` (default) | Live corals, and separately live tree pieces, per room; plants beyond it get `409 room_full`. Not applied to `main`. `0` = off. |
+| `METRICS_PER_ROOM` | unset (off) | `1` adds `reef_room_polyps` and `reef_room_ws_clients`, labelled by room slug, to `/metrics`. |
 | `PRESENCE_ENABLED` | unset (off) | `1` turns on Quest co-presence (#114): headsets opened with `quest.html?presence=1` send their head pose over `/ws` (5 Hz, reef-local, anonymous per-connection id) and see each other as clownfish. Memory only, never written to SQLite. Off until validated on headsets. |
 | `PRESENCE_MAX_VISITORS` | `16` | Most other visitors one client is sent per presence frame (newest first). |
 | `SIM_RETENTION_MS` | `2592000000` (30d, default) | Prune sim decorations older than this. `0` = keep all. |
@@ -67,8 +71,8 @@ point, not a measured one.
 
 Each sim tick (`SIM_INTERVAL_MS`, hourly by default) steps the reef-wide
 ecosystem state (fish count, bleaching, phase) and stores it in
-`ecosystem_state_v2`, one row per room (only `room_id = 1`, the `main` room,
-until rooms are routed, #113). The older single-row `ecosystem_state` table is
+`ecosystem_state_v2`, one row per room (`room_id = 1` is `main`). Archived
+rooms and empty rooms other than `main` are skipped. The older single-row `ecosystem_state` table is
 left in place so a server rolled back past `006_rooms.sql` still boots; a
 later migration drops it. A rolled-back server ticks into that old table only,
 so on roll-forward the boot copies it into room 1's v2 row when it's newer,
@@ -86,6 +90,81 @@ catching up from the pre-rollback state. Tunables are constants in
 - **Reset to healthy:** `DELETE FROM ecosystem_state_v2 WHERE room_id = 1;`. The next tick starts
   from an unbleached state (it doesn't jump to the current stagnation level),
   and `GET /api/reef` serves a computed healthy state until then.
+
+## Rooms
+
+One deployment can hold several reefs (#113). `main` is the default room: it's
+the reef that existed before rooms, and every URL without a room means it.
+Other rooms open with `?room=<slug>` on any page (`/?room=demo`,
+`/playground.html?mode=gallery&room=demo`, `/quest.html?room=demo`).
+
+**Rooms are unlisted, not private.** Nothing public lists them, but anyone with
+the link can view and plant. Don't use a slug as a password.
+
+Manage them in the Rooms table on `/admin`, or over HTTP:
+
+```sh
+A="authorization: Bearer $ADMIN_TOKEN"; J='content-type: application/json'
+curl -H "$A" "$HOST/api/admin/rooms"                                              # list, with counts
+curl -H "$A" -H "$J" -d '{"slug":"demo","title":"Demo tank"}' "$HOST/api/admin/rooms"
+curl -X PATCH -H "$A" -H "$J" -d '{"archived":true}' "$HOST/api/admin/rooms/demo"  # false brings it back
+curl -X PATCH -H "$A" -H "$J" -d '{"writeLimit":20}' "$HOST/api/admin/rooms/demo"  # null = shared budget
+```
+
+- **Slugs** are 3 to 32 of `a-z`, `0-9` and `-`, and can't be changed later
+  (printed QR codes and links depend on them). The title can.
+- **Archiving** makes a room read-only: it can still be viewed and its corals
+  moderated, but nobody can plant, and it gets no sim ticks or snapshots. To
+  change its tree, unarchive it first. `main` can't be
+  archived. There's no delete.
+- **Plant limits:** `RATE_LIMIT_MAX` is one budget per visitor across all
+  rooms. A room with a `writeLimit` (`0` = unlimited) counts on its own
+  instead. Changing it re-counts the last window's plants, so visitors may gain
+  or lose budget elsewhere until the window passes. `RATE_LIMIT_IP_MAX` still applies everywhere, so a classroom behind
+  one address may need it raised too.
+- **Snapshots:** `main` gets one every interval, as before; another room only
+  when its corals changed. `SNAPSHOT_RETENTION_COUNT` applies per room.
+- **Moderation** of a room's corals is at `/api/rooms/<slug>/admin/...`; the
+  `/api/admin/polyp...` paths cover `main` only.
+- **Rolling back** to a server without room routing is safe only while `main`
+  is the only room with data. Older code ignores `room_id`, so every room's
+  corals would appear in the one reef.
+
+### Restoring one room
+
+A Litestream restore brings back the whole file. To roll back a single room,
+restore to a side file (see "Restoring" below), stop the server, then copy
+that room's rows across. Check first that the side file knows the room: the
+first query must print the same id twice.
+
+```sh
+sqlite3 /data/reef.db <<'SQL'
+.bail on
+ATTACH '/tmp/reef-restore.db' AS bak;
+SELECT (SELECT id FROM main.rooms WHERE slug = 'demo'), (SELECT id FROM bak.rooms WHERE slug = 'demo');
+SQL
+
+sqlite3 /data/reef.db <<'SQL'
+.bail on
+ATTACH '/tmp/reef-restore.db' AS bak;
+CREATE TEMP TABLE r AS SELECT b.id FROM bak.rooms b JOIN main.rooms m USING (id, slug) WHERE slug = 'demo';
+BEGIN;
+DELETE FROM main.sim_state          WHERE room_id IN (SELECT id FROM r);
+DELETE FROM main.polyps             WHERE room_id IN (SELECT id FROM r);
+DELETE FROM main.tree_polyps        WHERE room_id IN (SELECT id FROM r);
+DELETE FROM main.snapshots          WHERE room_id IN (SELECT id FROM r);
+DELETE FROM main.ecosystem_state_v2 WHERE room_id IN (SELECT id FROM r);
+INSERT INTO main.polyps             SELECT * FROM bak.polyps             WHERE room_id IN (SELECT id FROM r);
+INSERT INTO main.sim_state          SELECT * FROM bak.sim_state          WHERE room_id IN (SELECT id FROM r);
+INSERT INTO main.tree_polyps        SELECT * FROM bak.tree_polyps        WHERE room_id IN (SELECT id FROM r);
+INSERT INTO main.snapshots          SELECT * FROM bak.snapshots          WHERE room_id IN (SELECT id FROM r);
+INSERT INTO main.ecosystem_state_v2 SELECT * FROM bak.ecosystem_state_v2 WHERE room_id IN (SELECT id FROM r);
+COMMIT;
+SQL
+```
+
+If the room is missing from the side file, or has a different id there, the
+second command changes nothing.
 
 ## Migration 006 (rooms) first boot
 

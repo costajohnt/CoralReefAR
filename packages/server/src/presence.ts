@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { PRESENCE_INTERVAL_MS, PresenceClientMessageSchema, type PresenceVisitor } from '@reef/shared';
+import { MAIN_ROOM_ID } from './rooms.js';
 
 // Quest co-presence (#114): ephemeral head poses relayed between headsets.
 // Memory only: no DB, so nothing reaches SQLite or Litestream. Ids are random
@@ -19,6 +20,7 @@ export type PresenceSocket = {
 
 interface Entry {
   id: string;
+  roomId: number;
   pose: Pick<PresenceVisitor, 'p' | 'q'> | null;
   updatedAt: number;
   lastAccepted: number;
@@ -51,12 +53,12 @@ export class Presence {
    * One inbound frame. A socket joins presence on its first frame, so clients
    * that never send one (every non-Quest surface) are never sent presence.
    */
-  handleFrame(ws: PresenceSocket, raw: Buffer | string): void {
+  handleFrame(ws: PresenceSocket, raw: Buffer | string, roomId = MAIN_ROOM_ID): void {
     if (this.banned.has(ws)) return;
     const now = this.now();
     let e = this.entries.get(ws);
     if (!e) {
-      e = { id: randomBytes(4).toString('hex'), pose: null, updatedAt: 0, lastAccepted: -Infinity, windowStart: now, windowCount: 0 };
+      e = { id: randomBytes(4).toString('hex'), roomId, pose: null, updatedAt: 0, lastAccepted: -Infinity, windowStart: now, windowCount: 0 };
       this.entries.set(ws, e);
     }
     if (now - e.windowStart >= 1000) {
@@ -90,22 +92,26 @@ export class Presence {
     return this.entries.size;
   }
 
-  /** Fan out: each joined client gets up to maxVisitors fresh poses, never its own. */
+  /** Fan out: each joined client gets up to maxVisitors fresh poses from its own room, never its own. */
   tick(): void {
     const now = this.now();
-    const fresh: Array<{ ws: PresenceSocket; visitor: PresenceVisitor; at: number }> = [];
+    const byRoom = new Map<number, Array<{ ws: PresenceSocket; visitor: PresenceVisitor; at: number }>>();
     for (const [ws, e] of this.entries) {
-      if (e.pose && now - e.updatedAt <= this.ttlMs) fresh.push({ ws, visitor: { id: e.id, ...e.pose }, at: e.updatedAt });
+      if (!e.pose || now - e.updatedAt > this.ttlMs) continue;
+      let fresh = byRoom.get(e.roomId);
+      if (!fresh) byRoom.set(e.roomId, (fresh = []));
+      fresh.push({ ws, visitor: { id: e.id, ...e.pose }, at: e.updatedAt });
     }
     // Newest first; one extra so a recipient that is itself in the top N
     // still gets N others.
-    fresh.sort((a, b) => b.at - a.at);
-    fresh.length = Math.min(fresh.length, this.opts.maxVisitors + 1);
-    if (fresh.length === 0) return;
-    for (const ws of this.entries.keys()) {
+    for (const fresh of byRoom.values()) {
+      fresh.sort((a, b) => b.at - a.at);
+      fresh.length = Math.min(fresh.length, this.opts.maxVisitors + 1);
+    }
+    for (const [ws, e] of this.entries) {
       if (ws.readyState !== WS_OPEN) continue;
       const visitors: PresenceVisitor[] = [];
-      for (const f of fresh) {
+      for (const f of byRoom.get(e.roomId) ?? []) {
         if (f.ws !== ws && visitors.length < this.opts.maxVisitors) visitors.push(f.visitor);
       }
       if (visitors.length === 0) continue;

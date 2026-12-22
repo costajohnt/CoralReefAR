@@ -58,6 +58,19 @@ export const config = {
   // separately). 0 = unlimited. Bounds a connection flood from exhausting
   // memory / file descriptors before the heartbeat reaps idle sockets.
   wsMaxClients: Number(process.env.WS_MAX_CLIENTS ?? 1000),
+  // Most of those connections any one room other than `main` may hold, so a
+  // busy room can't starve the rest (#113). 0 = no per-room cap.
+  wsMaxClientsPerRoom: Number(
+    process.env.WS_MAX_CLIENTS_PER_ROOM ?? Math.ceil(Number(process.env.WS_MAX_CLIENTS ?? 1000) / 4),
+  ),
+  // Rooms (#113). MAX_ROOMS counts every room, archived ones and `main`
+  // included. ROOM_MAX_POLYPS caps live reef polyps and, separately, live tree
+  // pieces in each room except `main`, which stays uncapped. 0 = no cap.
+  maxRooms: Number(process.env.MAX_ROOMS ?? 50),
+  roomMaxPolyps: Number(process.env.ROOM_MAX_POLYPS ?? 5000),
+  // Adds reef_room_* gauges labelled by slug to /metrics. Off by default to
+  // keep label cardinality down.
+  metricsPerRoom: process.env.METRICS_PER_ROOM === '1',
   // Quest co-presence (#114): relay anonymous head poses between headsets over
   // /ws. Off unless PRESENCE_ENABLED=1 (awaiting headset validation). Memory
   // only; never touches the DB.
@@ -103,17 +116,30 @@ if (!Number.isInteger(config.rateLimitWindowMs) || config.rateLimitWindowMs <= 0
   );
 }
 
+if (!Number.isInteger(config.wsMaxClients) || config.wsMaxClients < 0) {
+  throw new Error(
+    `WS_MAX_CLIENTS must be a non-negative integer (0 = unlimited), ` +
+      `got ${JSON.stringify(process.env.WS_MAX_CLIENTS)}`,
+  );
+}
+
 for (const [name, value] of [
   ['RATE_LIMIT_MAX', config.rateLimitMax],
   ['RATE_LIMIT_IP_MAX', config.rateLimitIpMax],
   ['QUEST_RATE_LIMIT_MAX', config.questRateLimitMax],
   ['READ_RATE_LIMIT_PER_MIN', config.readRateLimitPerMin],
+  ['WS_MAX_CLIENTS_PER_ROOM', config.wsMaxClientsPerRoom],
+  ['ROOM_MAX_POLYPS', config.roomMaxPolyps],
 ] as const) {
   if (!Number.isInteger(value) || value < 0) {
     throw new Error(
       `${name} must be a non-negative integer (0 = off), got ${JSON.stringify(process.env[name])}`,
     );
   }
+}
+
+if (!Number.isInteger(config.maxRooms) || config.maxRooms < 1) {
+  throw new Error(`MAX_ROOMS must be a positive integer, got ${JSON.stringify(process.env.MAX_ROOMS)}`);
 }
 
 if (!Number.isInteger(config.snapshotRetentionCount) || config.snapshotRetentionCount < 0) {
@@ -134,13 +160,6 @@ if (!Number.isInteger(config.undoRateLimitPerMin) || config.undoRateLimitPerMin 
   throw new Error(
     `UNDO_RATE_LIMIT_PER_MIN must be a non-negative integer (0 = off), ` +
       `got ${JSON.stringify(process.env.UNDO_RATE_LIMIT_PER_MIN)}`,
-  );
-}
-
-if (!Number.isInteger(config.wsMaxClients) || config.wsMaxClients < 0) {
-  throw new Error(
-    `WS_MAX_CLIENTS must be a non-negative integer (0 = unlimited), ` +
-      `got ${JSON.stringify(process.env.WS_MAX_CLIENTS)}`,
   );
 }
 

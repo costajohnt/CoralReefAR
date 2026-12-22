@@ -9,6 +9,7 @@ import { FishSchool } from './sim/fish.js';
 import { EcosystemView } from './sim/ecosystemView.js';
 import { fetchReef, submitPolyp, RateLimitError } from './net/api.js';
 import { ReefSocket, defaultWsUrl } from './net/ws.js';
+import { RoomError, roomApi, roomLabel, roomQuery, showRoomBadge } from './net/room.js';
 import { createPedestal } from './playground/scene.js';
 import { readPlaygroundConfig } from './playground/config.js';
 import { Placement } from './placement.js';
@@ -140,6 +141,8 @@ if (config.mode === 'interactive') {
       picker.setSubmitting(false);
       if (e instanceof RateLimitError) {
         hintEl.textContent = `Rate limit — try again in ${Math.ceil(e.retryAfterMs / 1000)}s.`;
+      } else if (e instanceof RoomError) {
+        hintEl.textContent = e.message;
       } else {
         hintEl.textContent = 'Server rejected the polyp. Check the console.';
         console.error(e);
@@ -173,7 +176,7 @@ if (config.mode === 'screen') {
       {
         plantUrl: config.plantUrl,
         fetchStats: async (): Promise<GalleryStats> => {
-          const r = await fetch(`${config.apiBase}/api/stats`);
+          const r = await fetch(`${config.apiBase}${roomApi('/stats')}`);
           if (!r.ok) throw new Error(`stats ${r.status}`);
           const j = (await r.json()) as { total: number; contributors?: number; asOf?: number };
           return {
@@ -210,6 +213,7 @@ function installEffectsOnNewMeshes(): void {
 async function loadInitial(): Promise<void> {
   try {
     const state = await fetchReef();
+    if (state.room) showRoomBadge(modeBadge, roomLabel(state.room));
     for (const p of state.polyps) reef.addPolyp(p, false);
     for (const d of state.sim) reef.applySim(d);
     eco.apply(state.ecosystem, { immediate: true });
@@ -218,6 +222,10 @@ async function loadInitial(): Promise<void> {
     if (config.mode === 'interactive') void mine?.load();
   } catch (e) {
     console.error('Failed to load reef', e);
+    if (e instanceof RoomError) {
+      showRoomBadge(modeBadge, e.message);
+      hintEl.textContent = e.message;
+    }
   }
 }
 
@@ -227,7 +235,7 @@ function buildWsUrl(): string {
   if (!config.apiBase) return defaultWsUrl();
   const u = new URL(config.apiBase);
   const proto = u.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${u.host}/ws`;
+  return `${proto}://${u.host}/ws${roomQuery()}`;
 }
 
 const socket = new ReefSocket(buildWsUrl());

@@ -1,3 +1,6 @@
+import { roomSlug } from '../net/room.js';
+import { MAIN_ROOM_SLUG } from '@reef/shared';
+
 export type PlaygroundMode = 'interactive' | 'screen';
 
 export interface PlaygroundConfig {
@@ -31,6 +34,15 @@ function sameOriginUrl(raw: string | null, origin: string): string | null {
   return u.href;
 }
 
+/** Visitors who scan the QR must land in the room on display, unless ?plant= names one. */
+function inThisRoom(url: string): string {
+  const slug = roomSlug();
+  if (slug === MAIN_ROOM_SLUG) return url;
+  const u = new URL(url);
+  if (!u.searchParams.has('room')) u.searchParams.set('room', slug);
+  return u.href;
+}
+
 export function readPlaygroundConfig(): PlaygroundConfig {
   const params = new URLSearchParams(globalThis.location?.search ?? '');
   const rawMode = params.get('mode');
@@ -43,5 +55,5 @@ export function readPlaygroundConfig(): PlaygroundConfig {
   // elsewhere on the same origin (e.g. /quest.html).
   const origin = globalThis.location?.origin ?? '';
   const plantUrl = sameOriginUrl(params.get('plant'), origin) ?? `${origin}/`;
-  return { mode, readonly, apiBase, plantUrl };
+  return { mode, readonly, apiBase, plantUrl: inThisRoom(plantUrl) };
 }

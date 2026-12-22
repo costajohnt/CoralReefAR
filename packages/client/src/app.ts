@@ -12,6 +12,7 @@ import { MyPolyps } from './ui/mine.js';
 import { wireExportButton } from './ui/exportButton.js';
 import { fetchReef, submitPolyp, RateLimitError } from './net/api.js';
 import { ReefSocket, defaultWsUrl } from './net/ws.js';
+import { RoomError, roomLabel } from './net/room.js';
 import { readTrackerFromUrl, selectProvider, startWebXRIfRequested } from './tracking/index.js';
 import type { WebXRHitTestProvider } from './tracking/webxrHitTest.js';
 import { EightWallProvider } from './tracking/eightwall.js';
@@ -47,6 +48,9 @@ export class App {
   private tracker!: TrackingProvider;
   private readonly socket = new ReefSocket(defaultWsUrl());
   private readonly statusEl: HTMLElement;
+  private statusText = '';
+  // Names the room ahead of every status when it isn't `main` (#113).
+  private statusPrefix = '';
   private lastFrameT = 0;
   private currentSeed = Math.floor(Math.random() * 0xffffffff);
   private placementLockedUntil = 0;
@@ -213,6 +217,10 @@ export class App {
   private async loadInitial(): Promise<void> {
     try {
       const state = await fetchReef();
+      if (state.room) {
+        this.statusPrefix = `${roomLabel(state.room)}: `;
+        this.setStatus(this.statusText);
+      }
       for (const p of state.polyps) this.reef.addPolyp(p, false);
       for (const d of state.sim) this.reef.applySim(d);
       this.eco.apply(state.ecosystem, { immediate: true });
@@ -225,7 +233,13 @@ export class App {
       // Must surface via #status (visible on start) rather than #hint, which
       // lives inside the still-hidden picker until the anchor is found.
       console.error('Failed to load reef', e);
-      this.setStatus('Could not load the reef. Check your connection and refresh.');
+      if (e instanceof RoomError) {
+        // Kept in front of later statuses ("Tap a spot…"), which would hide it.
+        this.statusPrefix = `${e.message} `;
+        this.setStatus('');
+      } else {
+        this.setStatus('Could not load the reef. Check your connection and refresh.');
+      }
     }
   }
 
@@ -352,6 +366,10 @@ export class App {
         const mins = Math.ceil(e.retryAfterMs / 60_000);
         this.picker.setCommittable(false);
         this.picker.setHint(`You already planted recently. Come back in ${mins} min.`);
+      } else if (e instanceof RoomError) {
+        this.placement.reset();
+        this.picker.setCommittable(false);
+        this.picker.setHint(e.message);
       } else {
         this.picker.setCommittable(true);
         const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -398,7 +416,8 @@ export class App {
   }
 
   private setStatus(text: string): void {
-    this.statusEl.textContent = text;
+    this.statusText = text;
+    this.statusEl.textContent = this.statusPrefix + text;
     this.statusEl.classList.remove('hidden');
   }
 
