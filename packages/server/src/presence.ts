@@ -46,7 +46,8 @@ export class Presence {
 
   constructor(private readonly opts: PresenceOptions) {
     this.ttlMs = opts.ttlMs ?? 2000;
-    this.now = opts.now ?? Date.now;
+    // Monotonic, so a clock step can't stretch the expiry or the flood window.
+    this.now = opts.now ?? (() => performance.now());
   }
 
   /**

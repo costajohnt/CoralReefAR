@@ -263,9 +263,10 @@ socket.on((msg) => {
     eco.apply(msg.ecosystem);
   } else if (msg.type === 'hello') {
     // On every (re)connect: the server forgets a socket when it closes.
-    if (visitors) socket.send(JSON.stringify({ type: 'subscribe' }));
+    if (visitors && msg.presence) socket.send(JSON.stringify({ type: 'subscribe' }));
   } else if (msg.type === 'presence') {
-    visitors?.ingest(msg.visitors, performance.now());
+    // Hidden tabs don't render, so nothing would cull what they collect.
+    if (!document.hidden) visitors?.ingest(msg.visitors, performance.now());
   }
 });
 

@@ -18,6 +18,7 @@ test('config: malformed rate-limit knobs fail loud instead of disabling the limi
     ['RATE_LIMIT_IP_MAX', '-1'],
     ['QUEST_RATE_LIMIT_MAX', '2.5'],
     ['READ_RATE_LIMIT_PER_MIN', '6o'],
+    ['PRESENCE_MAX_VISITORS', 'abc'],
     ['RATE_LIMIT_WINDOW_MS', '0'],
     ['RATE_LIMIT_WINDOW_MS', 'abc'],
   ] as const) {

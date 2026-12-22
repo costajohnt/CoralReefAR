@@ -130,6 +130,7 @@ for (const [name, value] of [
   ['READ_RATE_LIMIT_PER_MIN', config.readRateLimitPerMin],
   ['WS_MAX_CLIENTS_PER_ROOM', config.wsMaxClientsPerRoom],
   ['ROOM_MAX_POLYPS', config.roomMaxPolyps],
+  ['PRESENCE_MAX_VISITORS', config.presenceMaxVisitors],
 ] as const) {
   if (!Number.isInteger(value) || value < 0) {
     throw new Error(
