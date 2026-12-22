@@ -25,7 +25,7 @@ container environment for a self-hosted deploy):
 | `MAX_ROOMS` | `50` (default) | Most rooms that can exist, counting `main` and archived ones. |
 | `ROOM_MAX_POLYPS` | `5000` (default) | Live corals, and separately live tree pieces, per room; plants beyond it get `409 room_full`. Not applied to `main`. `0` = off. |
 | `METRICS_PER_ROOM` | unset (off) | `1` adds `reef_room_polyps` and `reef_room_ws_clients`, labelled by room slug, to `/metrics`. |
-| `PRESENCE_ENABLED` | unset (off) | `1` turns on Quest co-presence (#114): headsets opened with `quest.html?presence=1` send their head pose over `/ws` (5 Hz, reef-local, anonymous per-connection id) and see each other as clownfish. Memory only, never written to SQLite. Off until validated on headsets. |
+| `PRESENCE_ENABLED` | unset (off) | `1` turns on Quest co-presence (#114): headsets opened with `quest.html?presence=1` send their head pose over `/ws` (5 Hz, reef-local, anonymous per-connection id) and see each other as clownfish, and `playground.html?presence=1` (interactive or gallery) shows them around the reef without sending anything about its own viewer. A pose is erased from memory 2 s after its last update. Memory only, never written to SQLite. Off until validated on headsets. |
 | `PRESENCE_MAX_VISITORS` | `16` | Most other visitors one client is sent per presence frame (newest first). |
 | `SIM_RETENTION_MS` | `2592000000` (30d, default) | Prune sim decorations older than this. `0` = keep all. |
 | `SNAPSHOT_RETENTION_COUNT` | `90` (default) | Keep the N most recent daily snapshots. `0` = keep all. |

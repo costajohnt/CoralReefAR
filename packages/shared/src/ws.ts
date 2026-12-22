@@ -26,5 +26,6 @@ export const PRESENCE_MAX_COORD = 20;
 
 export type ClientMessage =
   | { type: 'ping'; t: number }
+  /** Watch presence without being a visitor: the server gets no pose (#114). */
   | { type: 'subscribe' }
   | { type: 'presence'; p: [number, number, number]; q: [number, number, number, number] };

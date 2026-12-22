@@ -12,6 +12,16 @@ export interface CapturedPose {
 export type AnchorHandler = (pose: CapturedPose) => void;
 
 /**
+ * The turn around the vertical axis, without pitch or roll. A hand pinching at
+ * the floor points down; keeping that tilt would lean the whole reef over and
+ * put other visitors' fish (#114) metres from their heads.
+ */
+function headingOnly(q: DOMPointReadOnly): DOMPointInit {
+  const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
+  return { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
+}
+
+/**
  * Drives the "pinch a spot to plant the reef" flow. Right hand only —
  * the left wrist hosts the palette UI in a later task, and binding the
  * placement gesture to one hand keeps the two from colliding.
@@ -55,7 +65,7 @@ export class PlacementMode {
       captured = {
         transform: new XRRigidTransform(
           { x: t.position.x, y: t.position.y, z: t.position.z, w: 1 },
-          { x: t.orientation.x, y: t.orientation.y, z: t.orientation.z, w: t.orientation.w },
+          headingOnly(t.orientation),
         ),
       };
     } else {

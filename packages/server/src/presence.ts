@@ -51,7 +51,8 @@ export class Presence {
 
   /**
    * One inbound frame. A socket joins presence on its first frame, so clients
-   * that never send one (every non-Quest surface) are never sent presence.
+   * that never send one are never sent presence. A `subscribe` frame joins
+   * without a pose: that client sees visitors but isn't one.
    */
   handleFrame(ws: PresenceSocket, raw: Buffer | string, roomId = MAIN_ROOM_ID): void {
     if (this.banned.has(ws)) return;
@@ -78,7 +79,7 @@ export class Presence {
     let parsed: unknown;
     try { parsed = JSON.parse(String(raw)); } catch { return; }
     const msg = PresenceClientMessageSchema.safeParse(parsed);
-    if (!msg.success) return;
+    if (!msg.success || msg.data.type === 'subscribe') return;
     e.pose = { p: msg.data.p, q: msg.data.q };
     e.updatedAt = now;
     e.lastAccepted = now;
@@ -97,7 +98,9 @@ export class Presence {
     const now = this.now();
     const byRoom = new Map<number, Array<{ ws: PresenceSocket; visitor: PresenceVisitor; at: number }>>();
     for (const [ws, e] of this.entries) {
-      if (!e.pose || now - e.updatedAt > this.ttlMs) continue;
+      // Expired: forget where the visitor was, not only stop sending it.
+      if (now - e.updatedAt > this.ttlMs) e.pose = null;
+      if (!e.pose) continue;
       let fresh = byRoom.get(e.roomId);
       if (!fresh) byRoom.set(e.roomId, (fresh = []));
       fresh.push({ ws, visitor: { id: e.id, ...e.pose }, at: e.updatedAt });

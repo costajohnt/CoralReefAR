@@ -18,6 +18,8 @@ import { MyPolyps } from './ui/mine.js';
 import { wireExportButton } from './ui/exportButton.js';
 import { computePlacementFromClick } from './playground/interaction.js';
 import { computeCinematicPose } from './playground/autoOrbit.js';
+import { presenceFlagEnabled } from './quest/presence/presenceBuffer.js';
+import { VisitorFish, toTabletop } from './quest/presence/visitorFish.js';
 import { ArrivalHighlights, GalleryOverlay, type GalleryStats } from './playground/gallery.js';
 
 const SWAY_INSTALLED = Symbol('sway-installed');
@@ -46,6 +48,11 @@ const bleach = { value: 0 };
 const eco = new EcosystemView({ fish, bleach, statusEl: document.getElementById('reefHealth') });
 
 const swayClock = { value: 0 };
+
+// ?presence=1: headset visitors in this room swim around the reef (#114). This
+// page only watches; it never sends where its own viewer is.
+const visitors = presenceFlagEnabled() ? new VisitorFish(1.5, toTabletop) : null;
+if (visitors) reef.anchor.add(visitors.object3d);
 
 const camera = new PerspectiveCamera(50, 1, 0.01, 20);
 camera.position.set(0.45, 0.2, 0);
@@ -254,6 +261,11 @@ socket.on((msg) => {
   } else if (msg.type === 'sim_update') {
     for (const d of msg.updates) reef.applySim(d);
     eco.apply(msg.ecosystem);
+  } else if (msg.type === 'hello') {
+    // On every (re)connect: the server forgets a socket when it closes.
+    if (visitors) socket.send(JSON.stringify({ type: 'subscribe' }));
+  } else if (msg.type === 'presence') {
+    visitors?.ingest(msg.visitors, performance.now());
   }
 });
 
@@ -273,6 +285,7 @@ function loop(t: number): void {
   swayClock.value = t / 1000;
   fish.update(dt);
   eco.update(dt);
+  visitors?.update(performance.now());
   reef.animateGrowth(t);
 
   if (config.mode === 'screen') {

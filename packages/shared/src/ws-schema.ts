@@ -61,15 +61,19 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   }),
 ]);
 
-// Inbound presence frame (client to server, #114). Strict: finite numbers,
-// bounded coordinates, a unit-ish quaternion, nothing else.
+// Inbound presence frames (client to server, #114): a head pose, or a request
+// to watch. Strict: finite numbers, bounded coordinates, a unit-ish quaternion,
+// nothing else.
 const coord = z.number().finite().min(-PRESENCE_MAX_COORD).max(PRESENCE_MAX_COORD);
 const unit = z.number().finite().min(-1).max(1);
-export const PresenceClientMessageSchema = z.strictObject({
-  type: z.literal('presence'),
-  p: z.tuple([coord, coord, coord]),
-  q: z.tuple([unit, unit, unit, unit]),
-});
+export const PresenceClientMessageSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('presence'),
+    p: z.tuple([coord, coord, coord]),
+    q: z.tuple([unit, unit, unit, unit]),
+  }),
+  z.strictObject({ type: z.literal('subscribe') }),
+]);
 
 // The tree polyp shape as it crosses the wire — embedded in `tree_polyp_added`
 // frames and returned verbatim by GET /api/tree and POST /api/tree/polyp.
