@@ -17,6 +17,7 @@ import { readTrackerFromUrl, selectProvider, startWebXRIfRequested } from './tra
 import type { WebXRHitTestProvider } from './tracking/webxrHitTest.js';
 import { EightWallProvider } from './tracking/eightwall.js';
 import { applyAnchorPose } from './tracking/anchor.js';
+import { guidePlacement } from './tracking/placementGuide.js';
 import type { TrackingProvider } from '@reef/shared';
 
 export interface AppOptions {
@@ -57,6 +58,7 @@ export class App {
   private running = false;
   // True on the WebXR path, where three's session loop drives loop().
   private xrLoop = false;
+  private loadFailed = false;
   // Previous frame of a two-finger gesture, or null when we aren't tracking one.
   private gesturePrev: TouchPair | null = null;
 
@@ -114,7 +116,7 @@ export class App {
     // Start tap's transient activation. Null = flag off or unsupported.
     let xrTracker = await startWebXRIfRequested(
       requested,
-      (navigator as Navigator & { xr?: XRSystem }).xr,
+      navigator,
       document.body,
     );
     if (xrTracker) {
@@ -124,7 +126,11 @@ export class App {
       } catch (e) {
         console.warn('WebXR rendering setup failed; using the marker path', e);
         await xrTracker.destroy();
+        this.renderer.setAnimationLoop(null);
         this.renderer.xr.enabled = false;
+        // three may have "restored" a canvas size it never saved (0x0).
+        this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+        this.onResize();
         xrTracker = null;
       }
     }
@@ -145,7 +151,12 @@ export class App {
     this.tracker.onAnchorFound(({ pose }) => {
       applyAnchorPose(this.reef.anchor, pose.elements);
       this.reef.anchor.visible = true;
-      this.setStatus('Tap a spot to place your polyp.');
+      // The tap that placed the reef can still deliver its touchend and click.
+      if (this.xrLoop) this.placementLockedUntil = Date.now() + 500;
+      // Placement statuses overwrite a load error, so say it again here.
+      this.setStatus(this.loadFailed
+        ? 'Could not load the reef. Check your connection and refresh.'
+        : 'Tap a spot to place your polyp.');
       this.picker.show();
     });
     this.tracker.onAnchorLost(() => {
@@ -167,8 +178,7 @@ export class App {
     void this.loadInitial();
     this.socket.connect();
     this.running = true;
-    if (this.xrLoop) this.renderer.setAnimationLoop((t) => this.loop(t));
-    else requestAnimationFrame((t) => this.loop(t));
+    if (!this.xrLoop) requestAnimationFrame((t) => this.loop(t));
   }
 
   /**
@@ -182,19 +192,25 @@ export class App {
     if (!session) throw new Error('WebXR session missing');
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local');
+    // Before setSession, which stops three's window loop. Set afterwards, that
+    // loop would restart and render outside XR frames as well.
+    this.renderer.setAnimationLoop((t) => this.loop(t));
     await this.renderer.xr.setSession(session);
     // The page's black backgrounds would cover the camera passthrough once
     // body becomes the DOM overlay.
     this.opts.video.hidden = true;
     document.documentElement.style.background = 'transparent';
     document.body.style.background = 'transparent';
+    // The fog is tuned for a pedestal at arm's length; it would hide most of a
+    // reef's colour on the floor, 2 m or more from a standing visitor.
+    this.scene.fog = null;
     this.xrLoop = true;
     session.addEventListener('end', () => {
       this.renderer.setAnimationLoop(null);
       this.running = false;
       this.setStatus('AR ended. Refresh to start again.');
     });
-    this.setStatus('Point at the floor, then tap to place the reef.');
+    guidePlacement(tracker, this.scene, this.reef.anchor, (t) => this.setStatus(t));
   }
 
   stop(): void {
@@ -227,6 +243,7 @@ export class App {
       this.installSwayOnNewMeshes();
       void this.mine?.load();
     } catch (e) {
+      this.loadFailed = true;
       // Without this, a failed fetch looks identical to an empty reef — new
       // visitors think nobody has planted and may plant a duplicate, or an
       // operator never sees that they've misconfigured CORS/DNS.
@@ -263,10 +280,17 @@ export class App {
   }
 
   private wireInteractions(): void {
-    this.opts.canvas.addEventListener('click', (e) => this.handleTap(e.clientX, e.clientY));
+    // One touch tap fires touchend and then a synthesized click.
+    let lastTouchEnd = -Infinity;
+    this.opts.canvas.addEventListener('click', (e) => {
+      if (e.timeStamp - lastTouchEnd > 500) this.handleTap(e.clientX, e.clientY);
+    });
     this.opts.canvas.addEventListener('touchend', (e) => {
+      lastTouchEnd = e.timeStamp;
       // Skip taps that were part of a two-finger gesture.
-      if (e.touches.length > 0 || this.gesturePrev !== null) {
+      // Fingers rarely lift together: the gesture ends with the last one.
+      if (e.touches.length > 0) return;
+      if (this.gesturePrev !== null) {
         this.gesturePrev = null;
         return;
       }
@@ -323,6 +347,8 @@ export class App {
   }
 
   private handleTap(x: number, y: number): void {
+    // Hidden means not placed yet, or the anchor is lost.
+    if (!this.reef.anchor.visible) return;
     if (Date.now() < this.placementLockedUntil) return;
     const r = this.placement.handleTap(x, y, window.innerWidth, window.innerHeight);
     if (!r) {
@@ -409,6 +435,8 @@ export class App {
   }
 
   private onResize(): void {
+    // The session owns the framebuffer size and the camera projection.
+    if (this.renderer.xr.isPresenting) return;
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;

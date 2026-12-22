@@ -22,11 +22,11 @@ export function selectProvider(preferred: TrackerName = 'auto'): TrackingProvide
  */
 export async function startWebXRIfRequested(
   preferred: TrackerName,
-  xr: XRSystem | undefined,
+  nav: { readonly xr?: XRSystem | undefined },
   overlayRoot: Element | null,
 ): Promise<WebXRHitTestProvider | null> {
   if (preferred !== 'webxr') return null;
-  return startWebXRTracker(xr, overlayRoot);
+  return startWebXRTracker(nav.xr, overlayRoot);
 }
 
 export function readTrackerFromUrl(): TrackerName {

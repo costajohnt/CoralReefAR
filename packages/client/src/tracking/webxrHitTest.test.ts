@@ -4,6 +4,7 @@ import { isWebXRHitTestSupported, startWebXRTracker, WebXRHitTestProvider } from
 
 // Column-major pose: identity rotation, translated to (0.5, -1.2, -2).
 const HIT_MATRIX = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, -1.2, -2, 1]);
+const ANCHOR_SPACE = { kind: 'anchor' };
 
 /**
  * A fake XRSession driving the provider without a device: frames are stepped
@@ -15,7 +16,12 @@ function fakeXR(opts: { supported?: boolean | 'throws'; requestRejects?: boolean
   const frameCbs: XRFrameRequestCallback[] = [];
   const hitTestSource = { cancel: vi.fn() };
   const localSpace = { kind: 'local' };
-  const state = { hits: [] as Float32Array[] };
+  const state = {
+    hits: [] as Float32Array[],
+    // Undefined = a browser whose hit results have no createAnchor.
+    createAnchor: undefined as (() => Promise<XRAnchor>) | undefined,
+    anchorPose: null as Float32Array | null,
+  };
   const session = {
     addEventListener: vi.fn((type: string, cb: () => void) => {
       listeners.set(type, [...(listeners.get(type) ?? []), cb]);
@@ -40,7 +46,11 @@ function fakeXR(opts: { supported?: boolean | 'throws'; requestRejects?: boolean
     const frame = {
       getHitTestResults: vi.fn(() => state.hits.map((m) => ({
         getPose: (space: unknown) => (space === localSpace ? { transform: { matrix: m } } : null),
+        createAnchor: state.createAnchor,
       }))),
+      getPose: (space: unknown, base: unknown) => (
+        space === ANCHOR_SPACE && base === localSpace && state.anchorPose
+          ? { transform: { matrix: state.anchorPose } } : null),
     };
     const pending = frameCbs.splice(0);
     for (const cb of pending) cb(t, frame as unknown as XRFrame);
@@ -85,10 +95,22 @@ describe('startWebXRTracker', () => {
     expect(p).toBeInstanceOf(WebXRHitTestProvider);
     expect(f.rawXr.requestSession).toHaveBeenCalledWith('immersive-ar', {
       requiredFeatures: ['hit-test'],
-      optionalFeatures: ['dom-overlay'],
+      optionalFeatures: ['anchors', 'dom-overlay'],
       domOverlay: { root },
     });
     expect(f.session.requestHitTestSource).toHaveBeenCalled();
+  });
+});
+
+describe('beforexrselect on the DOM overlay', () => {
+  test('blocks the XR select for controls, not for the rest of the overlay', async () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<canvas></canvas><button><span>Grow</span></button>';
+    await startWebXRTracker(fakeXR().xr, root);
+    const allowed = (sel: string): boolean => root.querySelector(sel)!
+      .dispatchEvent(new Event('beforexrselect', { bubbles: true, cancelable: true }));
+    expect(allowed('span')).toBe(false);
+    expect(allowed('canvas')).toBe(true);
   });
 });
 
@@ -135,6 +157,19 @@ describe('WebXRHitTestProvider placement', () => {
     expect(found).toHaveLength(1);
   });
 
+  test('walls and ceilings are not surfaces to place on', async () => {
+    const { f, p, found } = await started();
+    const wall = new Float32Array([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -2, 1]);
+    const ceiling = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 2, 0, 1]);
+    for (const hit of [wall, ceiling]) {
+      f.state.hits = [hit];
+      f.emit('select');
+      f.step();
+      expect(p.hasSurface).toBe(false);
+    }
+    expect(found).toEqual([]);
+  });
+
   test('hasSurface reflects whether the last frame found a hit', async () => {
     const { f, p } = await started();
     f.step();
@@ -149,5 +184,51 @@ describe('WebXRHitTestProvider placement', () => {
     await p.destroy();
     expect(f.session.end).toHaveBeenCalled();
     expect(lost).toEqual(['floor']);
+  });
+
+  describe('drift correction', () => {
+    const DRIFTED = HIT_MATRIX.map((v, i) => (i === 12 ? v + 0.25 : v));
+
+    async function placedWith(createAnchor?: () => Promise<XRAnchor>) {
+      const t = await started();
+      const poses: number[][] = [];
+      t.p.onFrame((pose) => poses.push(Array.from(pose.elements)));
+      t.f.state.hits = [HIT_MATRIX];
+      t.f.state.createAnchor = createAnchor;
+      t.f.emit('select');
+      t.f.step();
+      await Promise.resolve();
+      await Promise.resolve();
+      return { ...t, lastPose: () => { t.f.step(); return poses.at(-1); } };
+    }
+
+    test('the pose follows the anchor, and holds while the anchor pose is null', async () => {
+      const t = await placedWith(async () => ({ anchorSpace: ANCHOR_SPACE }) as unknown as XRAnchor);
+      expect(t.lastPose()).toEqual(Array.from(HIT_MATRIX));
+      t.f.state.anchorPose = DRIFTED;
+      expect(t.lastPose()).toEqual(Array.from(DRIFTED));
+      t.f.state.anchorPose = null;
+      expect(t.lastPose()).toEqual(Array.from(DRIFTED));
+    });
+
+    test('keeps the tap-time pose when anchors are missing or creation fails', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      expect((await placedWith()).lastPose()).toEqual(Array.from(HIT_MATRIX));
+      expect(warn).not.toHaveBeenCalled();
+      const failed = await placedWith(async () => { throw new Error('NotSupportedError'); });
+      expect(failed.lastPose()).toEqual(Array.from(HIT_MATRIX));
+      expect(warn).toHaveBeenCalledOnce();
+      warn.mockRestore();
+    });
+
+    test('an anchor that resolves after the session ended is ignored', async () => {
+      let resolve!: (a: XRAnchor) => void;
+      const t = await placedWith(() => new Promise((r) => { resolve = r; }));
+      await t.p.destroy();
+      resolve({ anchorSpace: {} } as unknown as XRAnchor);
+      await Promise.resolve();
+      expect((t.p as unknown as { anchor: unknown }).anchor).toBeNull();
+      expect(t.lost).toEqual(['floor']);
+    });
   });
 });

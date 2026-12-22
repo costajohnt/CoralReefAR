@@ -4,16 +4,18 @@ import type {
   TrackingInitOptions, TrackingProvider,
 } from '@reef/shared';
 
+/** About 37 degrees of tilt: tolerates noisy floors, refuses walls. */
+const MIN_SURFACE_UP = 0.8;
+
 /**
  * Markerless phone AR (#116): a WebXR `immersive-ar` session with hit-test.
- * A reticle-less flow: the hit-test source follows the centre of the view,
- * and the first screen tap that lands while a surface is found places the
- * reef there. Opt-in via `?tracker=webxr`; iOS Safari has no `navigator.xr`
- * and falls back to the marker path.
+ * The hit-test source follows the centre of the view (placementGuide.ts draws
+ * the reticle there), and the first screen tap that lands while a surface is
+ * found places the reef. Opt-in via `?tracker=webxr`; iOS Safari has no
+ * `navigator.xr` and falls back to the marker path.
  *
- * ponytail: the anchor is the hit pose at tap time, not an XRAnchor, so it
- * does not get drift correction. Upgrade path: `hit.createAnchor()` and
- * re-apply the anchor-space pose each frame, as quest/anchor/reefAnchor.ts does.
+ * Once placed, the pose follows an XRAnchor so the device can correct drift.
+ * Without anchor support the reef stays at the hit pose from the tap.
  */
 export async function isWebXRHitTestSupported(xr: XRSystem | undefined): Promise<boolean> {
   if (!xr) return false;
@@ -46,7 +48,9 @@ export class WebXRHitTestProvider implements TrackingProvider {
   private _session: XRSession | null = null;
   private localSpace: XRReferenceSpace | null = null;
   private hitTestSource: XRHitTestSource | null = null;
-  private latestHit: Matrix4 | null = null;
+  // Surface under the reticle until placement, then the placed reef's pose.
+  private latestPose: Matrix4 | null = null;
+  private anchor: XRAnchor | null = null;
   private placeRequested = false;
   private placed = false;
   private anchorFound: AnchorFoundHandler[] = [];
@@ -56,13 +60,13 @@ export class WebXRHitTestProvider implements TrackingProvider {
   constructor(private readonly xr: XRSystem, private readonly overlayRoot: Element | null) {}
 
   get session(): XRSession | null { return this._session; }
-  /** True when the last frame's hit test found a surface to place on. */
-  get hasSurface(): boolean { return this.latestHit !== null; }
+  /** Before placement: true when the last frame's hit test found a surface. */
+  get hasSurface(): boolean { return this.latestPose !== null; }
 
   async init(_opts?: TrackingInitOptions): Promise<void> {
     const session = await this.xr.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test'],
-      optionalFeatures: ['dom-overlay'],
+      optionalFeatures: ['anchors', 'dom-overlay'],
       ...(this.overlayRoot ? { domOverlay: { root: this.overlayRoot } } : {}),
     });
     this._session = session;
@@ -70,6 +74,10 @@ export class WebXRHitTestProvider implements TrackingProvider {
     // A screen tap arrives as a transient input source's `select`.
     session.addEventListener('select', () => {
       if (!this.placed) this.placeRequested = true;
+    });
+    // Without this, a tap on an overlay button is also an XR `select`.
+    this.overlayRoot?.addEventListener('beforexrselect', (e) => {
+      if ((e.target as Element).closest('button, a, input, select')) e.preventDefault();
     });
     this.localSpace = await session.requestReferenceSpace('local');
     const viewer = await session.requestReferenceSpace('viewer');
@@ -87,31 +95,53 @@ export class WebXRHitTestProvider implements TrackingProvider {
     const loop: XRFrameRequestCallback = (t, frame) => {
       if (this._session !== session) return;
       this.onXRFrame(frame);
-      for (const cb of this.frameCbs) cb(this.latestHit ?? new Matrix4(), t);
+      for (const cb of this.frameCbs) cb(this.latestPose ?? new Matrix4(), t);
       session.requestAnimationFrame(loop);
     };
     session.requestAnimationFrame(loop);
   }
 
   private onXRFrame(frame: XRFrame): void {
-    if (this.placed || !this.hitTestSource || !this.localSpace) return;
-    const pose = frame.getHitTestResults(this.hitTestSource)[0]?.getPose(this.localSpace);
-    this.latestHit = pose ? new Matrix4().fromArray(pose.transform.matrix) : null;
+    if (!this.localSpace) return;
+    if (this.placed) {
+      // A null pose means tracking is lost: hold the last good one.
+      const pose = this.anchor && frame.getPose(this.anchor.anchorSpace, this.localSpace);
+      if (pose) this.latestPose = new Matrix4().fromArray(pose.transform.matrix);
+      return;
+    }
+    if (!this.hitTestSource) return;
+    const hit = frame.getHitTestResults(this.hitTestSource)[0];
+    const pose = hit?.getPose(this.localSpace) ?? undefined;
+    // matrix[5] is how far the surface normal (the pose's +Y) points up: skip
+    // walls and ceilings, or the reef would grow sideways.
+    const level = pose !== undefined && pose.transform.matrix[5]! > MIN_SURFACE_UP;
+    this.latestPose = level ? new Matrix4().fromArray(pose.transform.matrix) : null;
     if (!this.placeRequested) return;
-    // Placement runs a frame after the tap so the same tap's DOM touchend
-    // reaches the app before the reef becomes tappable.
     this.placeRequested = false;
-    if (!this.latestHit) return;
+    if (!hit || !this.latestPose) return;
     this.placed = true;
     this.hitTestSource.cancel();
     this.hitTestSource = null;
-    for (const cb of this.anchorFound) cb({ id: 'floor', pose: this.latestHit });
+    void this.trackAnchor(hit);
+    for (const cb of this.anchorFound) cb({ id: 'floor', pose: this.latestPose });
+  }
+
+  /** Runs inside the hit's frame: createAnchor rejects once that frame is over. */
+  private async trackAnchor(hit: XRHitTestResult): Promise<void> {
+    try {
+      const anchor = await hit.createAnchor?.();
+      // The session can end while the anchor is being created.
+      if (anchor && this._session) this.anchor = anchor;
+    } catch (e) {
+      console.warn('XRAnchor unavailable; the reef keeps its tap-time pose', e);
+    }
   }
 
   private handleEnd(): void {
     if (!this._session) return;
     this._session = null;
     this.hitTestSource = null;
+    this.anchor = null;
     for (const cb of this.anchorLost) cb('floor');
   }
 

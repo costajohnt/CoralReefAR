@@ -85,16 +85,16 @@ describe('WebXR hit-test flag (#116)', () => {
   });
 
   test('flag off never probes navigator.xr', async () => {
-    const xr = { isSessionSupported: vi.fn(), requestSession: vi.fn() };
+    const readXr = vi.fn();
+    const nav = { get xr() { readXr(); return undefined; } };
     for (const preferred of ['auto', 'eightwall', 'noop'] as const) {
-      expect(await startWebXRIfRequested(preferred, xr as unknown as XRSystem, null)).toBeNull();
+      expect(await startWebXRIfRequested(preferred, nav, null)).toBeNull();
     }
-    expect(xr.isSessionSupported).not.toHaveBeenCalled();
-    expect(xr.requestSession).not.toHaveBeenCalled();
+    expect(readXr).not.toHaveBeenCalled();
   });
 
   test('flag on but unsupported falls back to the marker path', async () => {
-    expect(await startWebXRIfRequested('webxr', undefined, null)).toBeNull();
+    expect(await startWebXRIfRequested('webxr', {}, null)).toBeNull();
     (EightWallProvider.isAvailable as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
     expect(selectProvider('webxr')).toBeInstanceOf(EightWallProvider);
   });
