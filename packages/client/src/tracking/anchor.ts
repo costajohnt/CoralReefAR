@@ -1,7 +1,7 @@
-import { Group, Matrix4, Quaternion, Vector3 } from 'three';
+import { Matrix4, type Object3D, Quaternion, Vector3 } from 'three';
 
 export function applyAnchorPose(
-  anchor: Group,
+  anchor: Object3D,
   poseMatrixElements: ArrayLike<number>,
   scaleMultiplier = 1,
 ): void {
