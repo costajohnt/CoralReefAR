@@ -4,6 +4,9 @@ import type {
   TrackingInitOptions, TrackingProvider,
 } from '@reef/shared';
 
+/** About 37 degrees of tilt: tolerates noisy floors, refuses walls. */
+const MIN_SURFACE_UP = 0.8;
+
 /**
  * Markerless phone AR (#116): a WebXR `immersive-ar` session with hit-test.
  * The hit-test source follows the centre of the view (placementGuide.ts draws
@@ -108,8 +111,11 @@ export class WebXRHitTestProvider implements TrackingProvider {
     }
     if (!this.hitTestSource) return;
     const hit = frame.getHitTestResults(this.hitTestSource)[0];
-    const pose = hit?.getPose(this.localSpace);
-    this.latestPose = pose ? new Matrix4().fromArray(pose.transform.matrix) : null;
+    const pose = hit?.getPose(this.localSpace) ?? undefined;
+    // matrix[5] is how far the surface normal (the pose's +Y) points up: skip
+    // walls and ceilings, or the reef would grow sideways.
+    const level = pose !== undefined && pose.transform.matrix[5]! > MIN_SURFACE_UP;
+    this.latestPose = level ? new Matrix4().fromArray(pose.transform.matrix) : null;
     if (!this.placeRequested) return;
     this.placeRequested = false;
     if (!hit || !this.latestPose) return;

@@ -157,6 +157,19 @@ describe('WebXRHitTestProvider placement', () => {
     expect(found).toHaveLength(1);
   });
 
+  test('walls and ceilings are not surfaces to place on', async () => {
+    const { f, p, found } = await started();
+    const wall = new Float32Array([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -2, 1]);
+    const ceiling = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 2, 0, 1]);
+    for (const hit of [wall, ceiling]) {
+      f.state.hits = [hit];
+      f.emit('select');
+      f.step();
+      expect(p.hasSurface).toBe(false);
+    }
+    expect(found).toEqual([]);
+  });
+
   test('hasSurface reflects whether the last frame found a hit', async () => {
     const { f, p } = await started();
     f.step();
