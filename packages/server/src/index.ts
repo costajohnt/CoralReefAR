@@ -163,6 +163,7 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
       polypCount: db.forRoom(room.id).countLivePolyps(),
       serverTime: Date.now(),
       room: room.slug,
+      ...(presence ? { presence: true } : {}),
     }));
   });
 

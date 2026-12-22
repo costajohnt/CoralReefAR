@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Matrix4 } from 'three';
+import { Euler, Matrix4 } from 'three';
 import { ReefAnchor } from './reefAnchor.js';
 
 function makeAnchor(deleteSpy: () => void): XRAnchor {
@@ -34,6 +34,14 @@ describe('ReefAnchor', () => {
     expect(a.object3d.matrix.elements[12]).toBe(1);
     expect(a.object3d.matrix.elements[13]).toBe(2);
     expect(a.object3d.matrix.elements[14]).toBe(3);
+  });
+
+  it('stands the reef upright when a saved anchor is tilted, keeping spot and heading', () => {
+    const tilted = new Matrix4().makeRotationFromEuler(new Euler(-1, 0.7, 0.2, 'YXZ')).setPosition(1, 2, 3);
+    const a = new ReefAnchor(makeAnchor(() => {}));
+    a.update(makeFrame(poseWithMatrix(tilted.elements as unknown as Float32Array)), {} as XRReferenceSpace);
+    const upright = new Matrix4().makeRotationY(0.7).setPosition(1, 2, 3);
+    a.object3d.matrix.elements.forEach((v, i) => expect(v).toBeCloseTo(upright.elements[i]!));
   });
 
   it('update returns false when pose is null (tracking lost) and leaves previous matrix in place', () => {

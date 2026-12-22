@@ -87,6 +87,30 @@ test('presence: visitors broadcast to one client are capped, newest first', () =
   assert.deepEqual(socks[4]!.last()!.visitors.map((v) => v.p[0]), [3, 2]);
 });
 
+test('presence: a watcher sees visitors without becoming one', () => {
+  const { presence, pose } = setup();
+  const watcher = new FakeSocket(), a = new FakeSocket(), b = new FakeSocket();
+  presence.handleFrame(watcher, '{"type":"subscribe"}');
+  presence.handleFrame(a, pose(1));
+  presence.handleFrame(b, pose(2));
+  presence.tick();
+  assert.equal(watcher.last()!.visitors.length, 2);
+  assert.deepEqual(a.last()!.visitors.map((v) => v.p[0]), [2], 'the watcher is not a visitor');
+});
+
+test('presence: an expired pose is erased from memory while the socket stays open', () => {
+  const { clock, presence, pose } = setup();
+  const a = new FakeSocket();
+  presence.handleFrame(a, pose(1));
+  const held = () => [...(presence as unknown as { entries: Map<unknown, { pose: unknown }> }).entries.values()][0]!.pose;
+  presence.tick();
+  assert.ok(held());
+  clock.t += 2001;
+  presence.tick();
+  assert.equal(held(), null);
+  assert.equal(presence.size(), 1);
+});
+
 test('presence: stale poses stop being broadcast; disconnect removes the visitor', () => {
   const { clock, presence, pose } = setup();
   const a = new FakeSocket(), b = new FakeSocket(), c = new FakeSocket();

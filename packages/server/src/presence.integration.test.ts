@@ -40,6 +40,7 @@ test('presence integration: on, two sockets see each other, leave on disconnect,
     await settle();
     srv.presence.tick();
     await settle();
+    assert.equal((a.frames[0] as { presence?: boolean }).presence, true, 'hello invites presence');
     assert.equal(a.frames.filter((f) => f.type === 'presence').at(-1)?.visitors?.length, 1);
     assert.equal(b.frames.filter((f) => f.type === 'presence').at(-1)?.visitors?.length, 1);
 
@@ -64,6 +65,7 @@ test('presence integration: off (the default), frames are ignored and nothing is
     await new Promise((r) => setTimeout(r, 400)); // two would-be presence intervals
     for (const c of [a, b]) {
       assert.deepEqual(c.frames.map((f) => f.type), ['hello']);
+      assert.ok(!('presence' in c.frames[0]!), 'hello does not invite presence');
       assert.equal(c.ws.readyState, WebSocket.OPEN);
     }
     a.ws.close();

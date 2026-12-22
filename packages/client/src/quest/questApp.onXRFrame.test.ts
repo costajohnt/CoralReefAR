@@ -402,6 +402,13 @@ describe('QuestApp co-presence (#114)', () => {
     const { internal, session } = await bootToInteractive(hand);
     sent.length = 0;
 
+    // Nothing leaves the headset until the server says it relays presence.
+    clock.mockReturnValue(1500);
+    deliver(JSON.stringify({ type: 'hello', polypCount: 0, serverTime: 1 }));
+    internal.onXRFrame(makeFrame({ hand }));
+    expect(sent).toEqual([]);
+    deliver(JSON.stringify({ type: 'hello', polypCount: 0, serverTime: 1, presence: true }));
+
     clock.mockReturnValue(2000);
     internal.onXRFrame(makeFrame({ hand }));
     clock.mockReturnValue(2100); // inside the interval: no second send

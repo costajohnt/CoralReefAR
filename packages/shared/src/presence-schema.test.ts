@@ -16,6 +16,7 @@ test('presence: out-of-range, non-finite, extra fields and wrong arity are rejec
     { ...ok, p: [0, 0] },
     { ...ok, name: 'alice' },
     { type: 'presence' },
+    { type: 'subscribe', name: 'alice' },
   ]) {
     assert.equal(PresenceClientMessageSchema.safeParse(bad).success, false, JSON.stringify(bad));
   }
