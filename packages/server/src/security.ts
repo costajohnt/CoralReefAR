@@ -177,3 +177,17 @@ export function ttlCache<T>(produce: () => T, ttlMs: number): () => T {
     return value;
   };
 }
+
+/**
+ * ttlCache with one entry per room (#113). `produce` runs directly when ttlMs
+ * is 0. Rooms are never deleted and MAX_ROOMS bounds them, so nothing evicts.
+ */
+export function ttlCacheByRoom<T>(produce: (roomId: number) => T, ttlMs: number): (roomId: number) => T {
+  if (ttlMs <= 0) return produce;
+  const caches = new Map<number, () => T>();
+  return (roomId) => {
+    let read = caches.get(roomId);
+    if (!read) caches.set(roomId, (read = ttlCache(() => produce(roomId), ttlMs)));
+    return read();
+  };
+}

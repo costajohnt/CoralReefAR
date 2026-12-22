@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
 import type { ReefDb } from '../db.js';
-import { ttlCache } from '../security.js';
+import { roomScoped } from '../rooms.js';
+import { ttlCacheByRoom } from '../security.js';
 
 export function registerStatsRoutes(app: FastifyInstance, db: ReefDb): void {
-  const readStats = config.readCacheTtlMs > 0
-    ? ttlCache(() => db.stats(), config.readCacheTtlMs)
-    : (): ReturnType<ReefDb['stats']> => db.stats();
+  const readStats = ttlCacheByRoom((roomId) => db.forRoom(roomId).stats(), config.readCacheTtlMs);
 
   // Read limiting is the shared GET /api/* hook (installReadRateLimit).
-  app.get('/api/stats', async () => readStats());
+  roomScoped(app, db.storage.rooms, (r) => {
+    r.get('/stats', async (req) => readStats(req.room.id));
+  });
 }

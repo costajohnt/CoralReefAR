@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { readFileSync, readdirSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RoomRepo } from './rooms.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migrationsDir = join(here, '..', 'migrations');
@@ -14,6 +15,7 @@ const ROOM_TABLES = ['polyps', 'tree_polyps', 'snapshots', 'sim_state', 'ecosyst
  */
 export class Storage {
   readonly db: Database.Database;
+  readonly rooms: RoomRepo;
 
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true });
@@ -29,6 +31,7 @@ export class Storage {
       }
     }
     this.adoptNewerLegacyEcosystem();
+    this.rooms = new RoomRepo(this.db);
   }
 
   /**

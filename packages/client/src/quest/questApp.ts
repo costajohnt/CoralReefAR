@@ -18,6 +18,7 @@ import { EcosystemView } from '../sim/ecosystemView.js';
 import { installPulse } from '../scene/pulse.js';
 import { fetchReef, submitPolyp, RateLimitError } from '../net/api.js';
 import { ReefSocket, defaultWsUrl } from '../net/ws.js';
+import { RoomError } from '../net/room.js';
 import { PlacementMode } from './anchor/placementMode.js';
 import { ReefAnchor } from './anchor/reefAnchor.js';
 import {
@@ -118,6 +119,8 @@ export class QuestApp {
   private readonly presence: boolean = presenceFlagEnabled();
   private visitors: VisitorFish | null = null;
   private lastPresenceSentAt = -Infinity;
+  /** The server said it relays presence; until then no head pose leaves the headset. */
+  private presenceRelayed = false;
   private readonly _scratchPresenceP = new Vector3();
   private readonly _scratchPresenceQ = new Quaternion();
   // Per-frame scratch reused by the 90 Hz pose updaters so captureHeadPose /
@@ -330,6 +333,7 @@ export class QuestApp {
 
   private handleServerMessage(msg: ServerMessage): void {
     if (!this.reef) return;
+    if (msg.type === 'hello') this.presenceRelayed = msg.presence === true;
     if (msg.type === 'presence') {
       this.visitors?.ingest(msg.visitors, performance.now());
       return;
@@ -508,6 +512,7 @@ export class QuestApp {
     const now = performance.now();
     this.visitors.update(now);
     if (this._state !== 'interactive' || !this.reefAnchor || !this.lastHeadPosition || !this.socket) return;
+    if (!this.presenceRelayed) return;
     if (now - this.lastPresenceSentAt < PRESENCE_INTERVAL_MS) return;
     const anchor = this.reefAnchor.object3d;
     anchor.updateMatrixWorld();
@@ -523,6 +528,7 @@ export class QuestApp {
     this.visitors.object3d.removeFromParent();
     this.visitors = null;
     this.lastPresenceSentAt = -Infinity;
+    this.presenceRelayed = false;
   }
 
   private updateOverlayPose(): void {
@@ -748,6 +754,8 @@ export class QuestApp {
     let msg: string;
     if (err instanceof RateLimitError) {
       msg = `Slow down — wait ${Math.ceil(err.retryAfterMs / 1000)}s.`;
+    } else if (err instanceof RoomError) {
+      msg = err.message;
     } else if (err instanceof Error && err.message.includes('400')) {
       // Server validation rejection — most often a position out of the ±1m
       // pedestal-local bounds. Educate the user.

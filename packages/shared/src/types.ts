@@ -37,4 +37,6 @@ export interface ReefState {
   serverTime: number;
   /** Reef-wide ecosystem state (#117). Absent from older servers. */
   ecosystem?: import('./ecosystem.js').EcosystemState;
+  /** Set for every room except `main` (#113). */
+  room?: import('./rooms.js').RoomInfo;
 }

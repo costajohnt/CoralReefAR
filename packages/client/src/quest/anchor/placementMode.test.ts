@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Euler, Quaternion } from 'three';
 import { PlacementMode } from './placementMode.js';
 
 function makeInputSource(handedness: 'left' | 'right' | 'none'): XRInputSource {
@@ -120,6 +121,18 @@ describe('PlacementMode', () => {
       expect(pm.anchorPose?.transform.position.x).toBe(1);
       expect(pm.anchorPose?.transform.position.y).toBe(2);
       expect(pm.anchorPose?.transform.position.z).toBe(3);
+    });
+
+    it('keeps the hand\'s heading but not its tilt, so the reef stands upright', () => {
+      const pm = new PlacementMode();
+      const { pose, transform } = makePoseWithRigidTransform({ x: 0, y: 0, z: 0 });
+      // Turned 40 degrees, then pointed 57 degrees down and rolled a little.
+      const q = new Quaternion().setFromEuler(new Euler(-1, 0.7, 0.2, 'YXZ'));
+      transform.orientation = { x: q.x, y: q.y, z: q.z, w: q.w };
+      pm.handleSelectStart(makeInputSource('right'), pose);
+      const o = pm.anchorPose!.transform.orientation;
+      expect([o.x, o.z]).toEqual([0, 0]);
+      expect(2 * Math.atan2(o.y, o.w)).toBeCloseTo(0.7);
     });
 
     it('captured transform is not the same identity as source.transform', () => {

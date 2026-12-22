@@ -1,4 +1,5 @@
 import type { PublicPolyp } from '@reef/shared';
+import { RoomError } from '../net/room.js';
 
 export interface SnapshotMeta {
   id: number;
@@ -113,7 +114,7 @@ export function createTimelapsePlayer(dom: TimelapseDom, deps: TimelapseDeps): T
       try {
         snapshots = await deps.loadList();
       } catch (e) {
-        dom.metaEl.textContent = 'Failed to load snapshots.';
+        dom.metaEl.textContent = e instanceof RoomError ? e.message : 'Failed to load snapshots.';
         console.error(e);
         return;
       }

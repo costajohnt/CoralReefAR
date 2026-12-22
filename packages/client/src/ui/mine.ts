@@ -1,5 +1,6 @@
 import { UNDO_WINDOW_MS } from '@reef/shared';
 import { UndoError, fetchMyPolypIds, undoPolyp } from '../net/api.js';
+import { RoomError } from '../net/room.js';
 
 // Hide the button a little before the server's window closes so a tap at the
 // last second doesn't race the deadline and come back "too late".
@@ -133,6 +134,9 @@ export class MyPolyps {
       if (e instanceof UndoError && FINAL_UNDO_ERRORS.has(e.code)) {
         this.undo.clear();
         this.deps.setHint('Too late to undo that one. It’s part of the reef now.');
+      } else if (e instanceof RoomError) {
+        this.undo.clear();
+        this.deps.setHint(e.message);
       } else {
         this.undo.setBusy(false);
         this.deps.setHint('Couldn’t undo. Check your connection and try again.');

@@ -9,6 +9,7 @@ import { FishSchool } from './sim/fish.js';
 import { EcosystemView } from './sim/ecosystemView.js';
 import { fetchReef, submitPolyp, RateLimitError } from './net/api.js';
 import { ReefSocket, defaultWsUrl } from './net/ws.js';
+import { RoomError, roomApi, roomLabel, roomQuery, showRoomBadge } from './net/room.js';
 import { createPedestal } from './playground/scene.js';
 import { readPlaygroundConfig } from './playground/config.js';
 import { Placement } from './placement.js';
@@ -17,6 +18,8 @@ import { MyPolyps } from './ui/mine.js';
 import { wireExportButton } from './ui/exportButton.js';
 import { computePlacementFromClick } from './playground/interaction.js';
 import { computeCinematicPose } from './playground/autoOrbit.js';
+import { presenceFlagEnabled } from './quest/presence/presenceBuffer.js';
+import { VisitorFish, toTabletop } from './quest/presence/visitorFish.js';
 import { ArrivalHighlights, GalleryOverlay, type GalleryStats } from './playground/gallery.js';
 
 const SWAY_INSTALLED = Symbol('sway-installed');
@@ -45,6 +48,11 @@ const bleach = { value: 0 };
 const eco = new EcosystemView({ fish, bleach, statusEl: document.getElementById('reefHealth') });
 
 const swayClock = { value: 0 };
+
+// ?presence=1: headset visitors in this room swim around the reef (#114). This
+// page only watches; it never sends where its own viewer is.
+const visitors = presenceFlagEnabled() ? new VisitorFish(1.5, toTabletop) : null;
+if (visitors) reef.anchor.add(visitors.object3d);
 
 const camera = new PerspectiveCamera(50, 1, 0.01, 20);
 camera.position.set(0.45, 0.2, 0);
@@ -140,6 +148,8 @@ if (config.mode === 'interactive') {
       picker.setSubmitting(false);
       if (e instanceof RateLimitError) {
         hintEl.textContent = `Rate limit — try again in ${Math.ceil(e.retryAfterMs / 1000)}s.`;
+      } else if (e instanceof RoomError) {
+        hintEl.textContent = e.message;
       } else {
         hintEl.textContent = 'Server rejected the polyp. Check the console.';
         console.error(e);
@@ -173,7 +183,7 @@ if (config.mode === 'screen') {
       {
         plantUrl: config.plantUrl,
         fetchStats: async (): Promise<GalleryStats> => {
-          const r = await fetch(`${config.apiBase}/api/stats`);
+          const r = await fetch(`${config.apiBase}${roomApi('/stats')}`);
           if (!r.ok) throw new Error(`stats ${r.status}`);
           const j = (await r.json()) as { total: number; contributors?: number; asOf?: number };
           return {
@@ -210,6 +220,7 @@ function installEffectsOnNewMeshes(): void {
 async function loadInitial(): Promise<void> {
   try {
     const state = await fetchReef();
+    if (state.room) showRoomBadge(modeBadge, roomLabel(state.room));
     for (const p of state.polyps) reef.addPolyp(p, false);
     for (const d of state.sim) reef.applySim(d);
     eco.apply(state.ecosystem, { immediate: true });
@@ -218,6 +229,10 @@ async function loadInitial(): Promise<void> {
     if (config.mode === 'interactive') void mine?.load();
   } catch (e) {
     console.error('Failed to load reef', e);
+    if (e instanceof RoomError) {
+      showRoomBadge(modeBadge, e.message);
+      hintEl.textContent = e.message;
+    }
   }
 }
 
@@ -227,7 +242,7 @@ function buildWsUrl(): string {
   if (!config.apiBase) return defaultWsUrl();
   const u = new URL(config.apiBase);
   const proto = u.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${u.host}/ws`;
+  return `${proto}://${u.host}/ws${roomQuery()}`;
 }
 
 const socket = new ReefSocket(buildWsUrl());
@@ -246,6 +261,12 @@ socket.on((msg) => {
   } else if (msg.type === 'sim_update') {
     for (const d of msg.updates) reef.applySim(d);
     eco.apply(msg.ecosystem);
+  } else if (msg.type === 'hello') {
+    // On every (re)connect: the server forgets a socket when it closes.
+    if (visitors && msg.presence) socket.send(JSON.stringify({ type: 'subscribe' }));
+  } else if (msg.type === 'presence') {
+    // Hidden tabs don't render, so nothing would cull what they collect.
+    if (!document.hidden) visitors?.ingest(msg.visitors, performance.now());
   }
 });
 
@@ -265,6 +286,7 @@ function loop(t: number): void {
   swayClock.value = t / 1000;
   fish.update(dt);
   eco.update(dt);
+  visitors?.update(performance.now());
   reef.animateGrowth(t);
 
   if (config.mode === 'screen') {

@@ -2,6 +2,7 @@ import type { SimDelta } from '@reef/shared';
 import { stepEcosystem } from './ecosystem.js';
 import type { ReefDb } from './db.js';
 import type { Hub } from './hub.js';
+import { MAIN_ROOM_ID } from './rooms.js';
 import { counters } from './metrics-registry.js';
 
 /**
@@ -57,9 +58,36 @@ export class SimWorker {
     guarded('sim_tick', () => { this.tick(); }, this.onError);
   }
 
+  /**
+   * One pass per live room. `main` always steps, and first, as it did before
+   * rooms (#113). Any other room is skipped while archived, or once it is
+   * empty and its saved ecosystem says so; an error there stops only that room.
+   */
   tick(): SimDelta[] {
     const now = this.clock();
-    const polyps = this.db.listPublicPolyps();
+    const updates: SimDelta[] = [];
+    for (const room of this.db.storage.rooms.list()) {
+      const db = this.db.forRoom(room.id);
+      if (room.id === MAIN_ROOM_ID) {
+        updates.push(...this.tickRoom(db, now));
+      } else if (room.archivedAt === null) {
+        guarded('sim_tick', () => {
+          if (db.countLivePolyps() === 0 && !db.getEcosystem()?.polypCount) return;
+          updates.push(...this.tickRoom(db, now));
+        }, this.onError);
+      }
+    }
+
+    // Prune aged deltas every tick (even when nothing grew) so sim_state stays
+    // bounded by the retention window rather than growing forever.
+    if (this.retentionMs > 0) {
+      this.db.pruneSimBefore(now - this.retentionMs);
+    }
+    return updates;
+  }
+
+  private tickRoom(db: ReefDb, now: number): SimDelta[] {
+    const polyps = db.listPublicPolyps();
     const updates: SimDelta[] = [];
 
     for (const p of polyps) {
@@ -88,20 +116,14 @@ export class SimWorker {
     // Ecosystem (#117): one indexed aggregate plus a single-row upsert, so it
     // adds O(1) work on top of the per-polyp decoration pass above. Saved in
     // the same transaction as the deltas.
-    const ecosystem = stepEcosystem(this.db.getEcosystem(), this.db.ecosystemInputs(now));
-    this.db.transaction(() => {
-      for (const u of updates) this.db.insertSim(u);
-      this.db.saveEcosystem(ecosystem);
+    const ecosystem = stepEcosystem(db.getEcosystem(), db.ecosystemInputs(now));
+    db.transaction(() => {
+      for (const u of updates) db.insertSim(u);
+      db.saveEcosystem(ecosystem);
     });
     // Broadcast every tick (not only when decorations grew) so clients pick
     // up fish/bleaching changes. Older clients ignore the extra field.
-    this.hub.broadcast({ type: 'sim_update', updates, ecosystem });
-
-    // Prune aged deltas every tick (even when nothing grew) so sim_state stays
-    // bounded by the retention window rather than growing forever.
-    if (this.retentionMs > 0) {
-      this.db.pruneSimBefore(now - this.retentionMs);
-    }
+    this.hub.broadcast({ type: 'sim_update', updates, ecosystem }, db.roomId);
     return updates;
   }
 }
@@ -135,15 +157,41 @@ export class SnapshotWorker {
     guarded('snapshot', () => { this.take(); }, this.onError);
   }
 
+  /**
+   * Snapshots `main` every time, as it did before rooms (#113), and any other
+   * live room whose polyps changed since its last snapshot. Returns the id of
+   * main's snapshot.
+   */
   take(): number {
-    const polyps = this.db.listPublicPolyps();
-    const sim = this.db.listSim();
-    const ecosystem = this.db.getEcosystem();
+    let mainId = 0;
+    for (const room of this.db.storage.rooms.list()) {
+      const db = this.db.forRoom(room.id);
+      if (room.id === MAIN_ROOM_ID) mainId = this.takeRoom(db);
+      else if (room.archivedAt === null) {
+        guarded('snapshot', () => { if (polypsChanged(db)) this.takeRoom(db); }, this.onError);
+      }
+    }
+    return mainId;
+  }
+
+  private takeRoom(db: ReefDb): number {
+    const polyps = db.listPublicPolyps();
+    const sim = db.listSim();
+    const ecosystem = db.getEcosystem();
     const stateJson = JSON.stringify(ecosystem ? { polyps, sim, ecosystem } : { polyps, sim });
-    const id = this.db.insertSnapshot(polyps.length, stateJson);
+    const id = db.insertSnapshot(polyps.length, stateJson);
     if (this.retentionCount > 0) {
-      this.db.pruneOldSnapshots(this.retentionCount);
+      db.pruneOldSnapshots(this.retentionCount);
     }
     return id;
   }
+}
+
+/** Compares content: deletes and restores leave no timestamp to go by. */
+function polypsChanged(db: ReefDb): boolean {
+  const last = db.listSnapshots().at(-1);
+  const polyps = db.listPublicPolyps();
+  if (!last) return polyps.length > 0;
+  const { polyps: before } = JSON.parse(db.getSnapshot(last.id)!.stateJson) as { polyps: unknown };
+  return JSON.stringify(before) !== JSON.stringify(polyps);
 }

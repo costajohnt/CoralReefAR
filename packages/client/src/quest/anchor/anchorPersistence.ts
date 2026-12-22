@@ -13,7 +13,10 @@
  * deletes the saved handle, we fall through to placement state.
  */
 
-const STORAGE_KEY = 'reef.questAnchorHandle';
+import { roomSuffix } from '../../net/room.js';
+
+// Per room, so two rooms on one headset don't share a spot (#113).
+const storageKey = (): string => `reef.questAnchorHandle${roomSuffix()}`;
 
 export function persistFlagEnabled(search = window.location.search): boolean {
   return new URLSearchParams(search).get('persist') === '1';
@@ -21,7 +24,7 @@ export function persistFlagEnabled(search = window.location.search): boolean {
 
 export function loadAnchorHandle(): string | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY);
+    return window.localStorage.getItem(storageKey());
   } catch {
     return null;
   }
@@ -29,7 +32,7 @@ export function loadAnchorHandle(): string | null {
 
 export function saveAnchorHandle(handle: string): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, handle);
+    window.localStorage.setItem(storageKey(), handle);
   } catch {
     // localStorage can throw in private-browsing mode or when quota is
     // exceeded. Persistence is opt-in convenience, not correctness —
@@ -39,7 +42,7 @@ export function saveAnchorHandle(handle: string): void {
 
 export function clearAnchorHandle(): void {
   try {
-    window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(storageKey());
   } catch {
     // see saveAnchorHandle
   }
