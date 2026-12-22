@@ -22,7 +22,7 @@ import { TreeReef } from './tree/reef.js';
 import { AttachIndicators } from './tree/indicators.js';
 import { TreePlacement } from './tree/placement.js';
 import { fetchTree, TreeSocket, defaultTreeWsUrl, hideAdminOnlyControls } from './tree/api.js';
-import { RoomError, roomLabel, roomQuery } from './net/room.js';
+import { RoomError, roomLabel, roomQuery, showRoomBadge } from './net/room.js';
 import { TREE_VARIANTS, TreePicker } from './ui/treePicker.js';
 import { computeOrbitPose } from './playground/autoOrbit.js';
 import { installSeaLife } from './tree/seaLife.js';
@@ -262,7 +262,7 @@ resize();
 (async () => {
   try {
     const { polyps, adminGated, room } = await fetchTree(config.apiBase);
-    if (room) modeBadge.textContent += ` · ${roomLabel(room)}`;
+    if (room) showRoomBadge(modeBadge, roomLabel(room));
     hideAdminOnlyControls(adminGated);
     addPiecesAndRefresh(polyps);
     if (config.mode === 'interactive') {

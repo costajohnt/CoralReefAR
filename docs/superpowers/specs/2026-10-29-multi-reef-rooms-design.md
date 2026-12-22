@@ -1,6 +1,7 @@
 # Multi-Reef Rooms: Design
 
-**Status:** accepted 2026-10-29 (all 11 defaults in section 12 accepted by John); not yet implemented
+**Status:** accepted 2026-10-29 (all 11 defaults in section 12 accepted by John); implemented. `ROOM_MAX_POLYPS`,
+`WS_MAX_CLIENTS_PER_ROOM` and "skip unchanged rooms" don't apply to `main`, so it behaves exactly as before rooms
 **Date:** 2026-10-29
 **Issue:** #113
 **Decision owner:** John Costa

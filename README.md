@@ -110,6 +110,8 @@ state machine diagram, architecture map, tunables table, debugging tips.
 
 The client proxies `/api` and `/ws` to the server in dev.
 
+Every page takes `?room=<slug>` to open another reef on the same server; without it you get the default one, `main`. Rooms are created from `/admin` (see the runbook's "Rooms").
+
 For desktop testing (no camera or tracker), use `?tracker=noop` — the reef anchors a fixed distance in front of the camera.
 
 ## Production
@@ -154,6 +156,8 @@ Vite serves additional entry points alongside the main AR app:
 - `GET  /api/snapshots` / `GET /api/snapshots/:id` — timelapse data
 - `GET  /admin` — admin shell (no auth on the page; API calls require a Bearer token)
 - `DELETE /api/admin/polyp/:id` — soft-delete (Bearer token required)
+- `*    /api/rooms/:slug/...` — the same reef, tree, stats, snapshot and admin
+  routes for another room (#113); the paths above are the `main` room
 - `WS   /ws` — `hello` / `polyp_added` / `polyp_removed` / `sim_update`
   (every sim tick; carries the reef-wide `ecosystem` state, which
   `GET /api/reef` also returns)

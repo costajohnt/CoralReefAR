@@ -9,7 +9,7 @@ import { FishSchool } from './sim/fish.js';
 import { EcosystemView } from './sim/ecosystemView.js';
 import { fetchReef, submitPolyp, RateLimitError } from './net/api.js';
 import { ReefSocket, defaultWsUrl } from './net/ws.js';
-import { RoomError, roomApi, roomLabel, roomQuery } from './net/room.js';
+import { RoomError, roomApi, roomLabel, roomQuery, showRoomBadge } from './net/room.js';
 import { createPedestal } from './playground/scene.js';
 import { readPlaygroundConfig } from './playground/config.js';
 import { Placement } from './placement.js';
@@ -213,7 +213,7 @@ function installEffectsOnNewMeshes(): void {
 async function loadInitial(): Promise<void> {
   try {
     const state = await fetchReef();
-    if (state.room) modeBadge.textContent += ` · ${roomLabel(state.room)}`;
+    if (state.room) showRoomBadge(modeBadge, roomLabel(state.room));
     for (const p of state.polyps) reef.addPolyp(p, false);
     for (const d of state.sim) reef.applySim(d);
     eco.apply(state.ecosystem, { immediate: true });
@@ -223,7 +223,7 @@ async function loadInitial(): Promise<void> {
   } catch (e) {
     console.error('Failed to load reef', e);
     if (e instanceof RoomError) {
-      modeBadge.textContent = e.message;
+      showRoomBadge(modeBadge, e.message);
       hintEl.textContent = e.message;
     }
   }

@@ -28,6 +28,15 @@ export function roomLabel(room: RoomInfo): string {
   return `${room.title ?? room.slug}${room.archived ? ' (read-only)' : ''}`;
 }
 
+/**
+ * Shows `text` on the page's mode badge. The badge sits behind the canvas, so
+ * it has to be raised; `main` never calls this and looks as it always has.
+ */
+export function showRoomBadge(badge: HTMLElement, text: string): void {
+  badge.textContent = text;
+  badge.style.zIndex = '2';
+}
+
 /** The room refused the request. `message` is written for the visitor. */
 export class RoomError extends Error {
   constructor(message: string) {
