@@ -38,7 +38,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build client
-        run: pnpm --filter @reef/shared build && pnpm --filter @reef/generator build && pnpm --filter @reef/client build
+        # Pages serves the site under /CoralReefAR/, so asset paths must be
+        # relative. The server hosts the client at the root and keeps the default.
+        run: pnpm --filter @reef/shared build && pnpm --filter @reef/generator build && pnpm --filter @reef/client build --base=./
 
       - name: Assemble Pages bundle
         run: bash scripts/build-pages-index.sh

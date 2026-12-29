@@ -14,6 +14,11 @@ if [ ! -d "$DIST" ]; then
   exit 1
 fi
 
+if grep -lE '(src|href)="/assets/' "$DIST"/*.html; then
+  echo "error: the pages above load assets from the site root; build the client with --base=./" >&2
+  exit 1
+fi
+
 mv "$DIST/index.html" "$DIST/ar.html"
 cat > "$DIST/index.html" <<'HTML'
 <!doctype html>
