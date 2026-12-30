@@ -99,29 +99,31 @@ function addQuad(
   color: Rgb,
 ): void {
   const t = thickness;
+  // Each segment is a ribbon spanning the segment direction and Z, so its
+  // surface normal lies in the XY plane, perpendicular to the segment.
+  const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+  const nx = (y2 - y1) / len;
+  const ny = -(x2 - x1) / len;
   const verts: [number, number, number][] = [
     [x1, y1, z1 - t], [x2, y2, z2 - t],
     [x2, y2, z2 + t], [x1, y1, z1 + t],
   ];
 
-  // Front face: +Z normal, original winding.
+  // Front face: original winding.
   const front = positions.length / 3;
   for (const v of verts) {
     positions.push(v[0], v[1], v[2]);
-    normals.push(0, 0, 1);
+    normals.push(nx, ny, 0);
     colors.push(color[0], color[1], color[2]);
   }
   indices.push(front, front + 1, front + 2, front, front + 2, front + 3);
 
-  // Back face: reversed winding on its OWN vertices with a -Z normal. The quad
-  // used to be double-sided off a single 4-vertex set with [0,0,1] everywhere,
-  // so the back face (which fans render unculled, being translucent) was lit as
-  // if it faced the camera. Duplicating the verts lets the back carry the
-  // opposite normal so its lighting is correct.
+  // Back face: reversed winding on its OWN vertices with the opposite normal.
+  // Sharing one 4-vertex set would light the back as if it faced the front.
   const backWind = positions.length / 3;
   for (const v of verts) {
     positions.push(v[0], v[1], v[2]);
-    normals.push(0, 0, -1);
+    normals.push(-nx, -ny, 0);
     colors.push(color[0], color[1], color[2]);
   }
   indices.push(backWind, backWind + 2, backWind + 1, backWind, backWind + 3, backWind + 2);
