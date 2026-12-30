@@ -33,6 +33,7 @@ installLighting(scene);
 scene.add(createPedestal());
 
 const LOAD_FAILED = 'Could not load the reef. Check your connection. Trying again…';
+let coveredHint: string | null = null; // what the load error replaced
 const fish = new FishSchool();
 const live = new LiveReef({
   fish,
@@ -43,7 +44,7 @@ const live = new LiveReef({
       void gallery?.refreshNow();
       return;
     }
-    if (hintEl.textContent === LOAD_FAILED) hintEl.textContent = 'Click the pedestal to place your polyp.';
+    if (hintEl.textContent === LOAD_FAILED) hintEl.textContent = coveredHint;
     if (state.room) showRoomBadge(modeBadge, roomLabel(state.room));
     // Screen mode is a museum display: no per-visitor highlight.
     if (config.mode === 'interactive') void mine?.load();
@@ -51,6 +52,7 @@ const live = new LiveReef({
   onLoadFailed: (e) => {
     console.error('Failed to load reef', e);
     if (e instanceof RoomError) showRoomBadge(modeBadge, e.message);
+    if (hintEl.textContent !== LOAD_FAILED) coveredHint = hintEl.textContent;
     hintEl.textContent = e instanceof RoomError
       ? e.message
       : LOAD_FAILED;

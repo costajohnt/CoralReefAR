@@ -187,6 +187,7 @@ describe('exportReefGlb', () => {
     class LateWorker {
       onmessage: ((e: MessageEvent) => void) | null = null;
       onerror: ((e: ErrorEvent) => void) | null = null;
+      // oxlint-disable-next-line typescript/no-this-alias
       constructor() { w = this; }
       postMessage(): void {}
       terminate(): void {}

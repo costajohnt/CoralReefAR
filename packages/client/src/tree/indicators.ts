@@ -70,10 +70,6 @@ export class AttachIndicators {
     }
   }
 
-  meshAt(parentId: number, index: number): Mesh | undefined {
-    return this.bySlot.get(`${parentId}/${index}`);
-  }
-
   *all(): Iterable<{ parentId: number; index: number; mesh: Mesh }> {
     for (const [key, mesh] of this.bySlot) {
       const [pid, idx] = key.split('/');

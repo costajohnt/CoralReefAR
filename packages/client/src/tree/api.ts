@@ -42,6 +42,7 @@ export async function submitTreePolyp(input: TreePolypInput): Promise<PublicTree
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(30_000),
   });
   await throwIfRoomError(r);
   if (!r.ok) {
@@ -52,7 +53,7 @@ export async function submitTreePolyp(input: TreePolypInput): Promise<PublicTree
 }
 
 export async function resetTree(): Promise<{ polyps: PublicTreePolyp[] }> {
-  const r = await fetch(apiUrl('/tree/reset'), { method: 'POST' });
+  const r = await fetch(apiUrl('/tree/reset'), { method: 'POST', signal: AbortSignal.timeout(30_000) });
   await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');
@@ -62,7 +63,7 @@ export async function resetTree(): Promise<{ polyps: PublicTreePolyp[] }> {
 }
 
 export async function deleteTreePolyp(id: number): Promise<void> {
-  const r = await fetch(apiUrl(`/tree/polyp/${id}`), { method: 'DELETE' });
+  const r = await fetch(apiUrl(`/tree/polyp/${id}`), { method: 'DELETE', signal: AbortSignal.timeout(30_000) });
   await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');

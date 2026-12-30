@@ -63,6 +63,7 @@ export class TreeApp {
       pickerRoot: opts.pickerRoot,
       hintEl: document.getElementById('hint') ?? opts.statusEl,
       verb: 'Tap',
+      simple: true,
     });
     this.session.reef.anchor.visible = false;
     installUnderwaterLighting(this.scene);

@@ -47,6 +47,15 @@ describe('applyTreeMaterial', () => {
     expect(mat.transmission).toBeGreaterThan(0);
   });
 
+  test('phones get neither, so three does not draw the scene a second time', () => {
+    const mesh = makeMesh();
+    applyTreeMaterial(mesh, '#ff1ad9', true);
+    const mat = mesh.material as MeshPhysicalMaterial;
+    expect(mat.transmission ?? 0).toBe(0);
+    expect(mat.clearcoat ?? 0).toBe(0);
+    expect(mat.opacity).toBe(0.88);
+  });
+
   test('different palette hexes produce different emissive colors', () => {
     const a = makeMesh();
     const b = makeMesh();

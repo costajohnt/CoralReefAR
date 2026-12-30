@@ -57,6 +57,7 @@ const session = new TreeSession({
   pickerRoot: document.getElementById('picker')!,
   hintEl: document.getElementById('hint')!,
   verb: 'Click',
+  simple: config.mode !== 'screen' && window.matchMedia('(pointer: coarse)').matches,
 });
 scene.add(session.reef.anchor);
 

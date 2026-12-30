@@ -4,6 +4,7 @@ import { AttachIndicators } from './indicators.js';
 
 describe('AttachIndicators', () => {
   let indicators: AttachIndicators;
+  const shown = (): string[] => [...indicators.all()].map((i) => `${i.parentId}/${i.index}`);
 
   beforeEach(() => {
     indicators = new AttachIndicators();
@@ -19,9 +20,7 @@ describe('AttachIndicators', () => {
     indicators.refresh(slots);
 
     expect(indicators.group.children).toHaveLength(3);
-    expect(indicators.meshAt(1, 0)).toBeInstanceOf(Mesh);
-    expect(indicators.meshAt(1, 1)).toBeInstanceOf(Mesh);
-    expect(indicators.meshAt(2, 0)).toBeInstanceOf(Mesh);
+    expect(shown()).toEqual(['1/0', '1/1', '2/0']);
   });
 
   test('refreshing with fewer slots removes the missing ones', () => {
@@ -43,9 +42,7 @@ describe('AttachIndicators', () => {
     indicators.refresh(slots2);
 
     expect(indicators.group.children).toHaveLength(2);
-    expect(indicators.meshAt(1, 0)).toBeInstanceOf(Mesh);
-    expect(indicators.meshAt(1, 1)).toBeUndefined();
-    expect(indicators.meshAt(2, 0)).toBeInstanceOf(Mesh);
+    expect(shown()).toEqual(['1/0', '2/0']);
   });
 
   test('indicators are positioned at the slot world position', () => {
@@ -56,7 +53,7 @@ describe('AttachIndicators', () => {
 
     indicators.refresh(slots);
 
-    const mesh = indicators.meshAt(1, 0)!;
+    const mesh = indicators.group.children[0]!;
     expect(mesh.position.x).toBeCloseTo(0.1, 5);
     expect(mesh.position.y).toBeCloseTo(0.2, 5);
     expect(mesh.position.z).toBeCloseTo(0.3, 5);

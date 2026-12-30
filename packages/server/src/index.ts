@@ -3,10 +3,11 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { MAIN_ROOM_SLUG, WS_ROOM_NOT_FOUND } from '@reef/shared';
-import { resolve as resolvePath } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { clientIp, clientKey } from './clientAddress.js';
+import { installJsonCompression } from './compression.js';
 import { config } from './config.js';
 import { ReefDb } from './db.js';
 import { installErrorHandler } from './errors.js';
@@ -92,6 +93,7 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
   installErrorHandler(app);
   installSecurityHeaders(app);
   installReadRateLimit(app);
+  installJsonCompression(app);
 
   if (!adminToken) {
     app.log.warn(
@@ -129,7 +131,17 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
     if (!existsSync(root)) {
       app.log.warn({ root }, 'CLIENT_DIST_DIR is set but does not exist — skipping static hosting');
     } else {
-      await app.register(fastifyStatic, { root, wildcard: false });
+      await app.register(fastifyStatic, {
+        root,
+        wildcard: false,
+        preCompressed: true, // the image build writes .br and .gz files
+        setHeaders: (reply, path) => {
+          // The build puts a hash of the contents in these names.
+          if (path.startsWith(join(root, 'assets'))) {
+            reply.header('cache-control', 'public, max-age=31536000, immutable');
+          }
+        },
+      });
       app.log.info({ root }, 'serving client bundle');
     }
   }

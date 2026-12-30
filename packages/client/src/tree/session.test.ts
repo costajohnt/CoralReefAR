@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { PerspectiveCamera, Vector2, Vector3 } from 'three';
+import { Mesh, PerspectiveCamera, type Material, Vector2, Vector3 } from 'three';
 import type { PublicTreePolyp, TreeServerMessage } from '@reef/shared';
 import treeHtml from '../../tree.html?raw';
 import { TreeSession } from './session.js';
@@ -25,7 +25,7 @@ beforeEach(async () => {
   sockets = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const reply = replies[`${init?.method ?? 'GET'} ${new URL(url, 'http://x').pathname}`];
-    const body = reply ? reply() : { serverTime: 0, ...structuredClone(server) };
+    const body = reply ? await reply() : { serverTime: 0, ...structuredClone(server) };
     if (!init?.method) await holdFetch;
     return { ok: true, status: 200, json: async () => body };
   }));
@@ -141,6 +141,60 @@ describe('TreeSession', () => {
     expect(el('hint').textContent).toMatch(/^Cleared/);
     clickDot(10);
     expect(el<HTMLButtonElement>('growBtn').disabled).toBe(false);
+  });
+
+  test('choosing another shape while a Grow is on its way does not lock the page', async () => {
+    const attachIndex = clickDot(1);
+    replies['POST /api/tree/polyp'] = () => piece(9, 1, attachIndex);
+    el<HTMLButtonElement>('growBtn').click();
+    document.querySelector<HTMLButtonElement>('[data-variant][aria-pressed="false"]')!.click();
+    await settle();
+    expect(session.state.kind).toBe('idle');
+    expect(el('hint').textContent).toMatch(/^Grown!/);
+    expect(el('growBtn').textContent).toBe('Grow it');
+  });
+
+  test('a late Grow answer does not settle the next Grow', async () => {
+    let answerFirst: (body: object) => void = () => {};
+    clickDot(1);
+    replies['POST /api/tree/polyp'] = () => new Promise((r) => { answerFirst = r; });
+    el<HTMLButtonElement>('growBtn').click();
+    await settle();
+    sockets[0]!.deliver({ type: 'tree_reset' });
+    sockets[0]!.deliver({ type: 'tree_polyp_added', polyp: piece(12) });
+    clickDot(12);
+    replies['POST /api/tree/polyp'] = () => new Promise(() => {});
+    el<HTMLButtonElement>('growBtn').click();
+    await settle();
+    answerFirst(piece(9, 1, 0));
+    await settle();
+    expect(session.state.kind).toBe('submitting');
+  });
+
+  test('a reset during an Undo says so, and the late answer changes nothing', async () => {
+    const attachIndex = clickDot(1);
+    replies['POST /api/tree/polyp'] = () => piece(9, 1, attachIndex);
+    el<HTMLButtonElement>('growBtn').click();
+    await settle();
+    replies['DELETE /api/tree/polyp/9'] = () => { throw new Error('404'); };
+    el<HTMLButtonElement>('undoBtn').click();
+    sockets[0]!.deliver({ type: 'tree_reset' });
+    await settle();
+    expect(el('hint').textContent).toBe('Tree was reset by another user.');
+  });
+
+  test('phones get the plain material for pieces and preview', async () => {
+    session.stop();
+    session = new TreeSession({ pickerRoot: el('picker'), hintEl: el('hint'), verb: 'Tap', simple: true });
+    session.start();
+    await settle();
+    clickDot(1);
+    const materials = new Set<string>();
+    for (const root of [session.reef.getPiece(1)!, session.placement.ghostAnchor]) {
+      root.traverse((o) => { if (o instanceof Mesh) materials.add((o.material as Material).type); });
+    }
+    expect(materials.size).toBeGreaterThan(0);
+    expect(materials).not.toContain('MeshPhysicalMaterial');
   });
 
   test('a late Clear answer does not bring back a tree that was cleared again', async () => {

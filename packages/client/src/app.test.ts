@@ -42,7 +42,7 @@ vi.mock('./net/ws.js', () => ({
 }));
 
 import { App } from './app.js';
-import { fetchReef, submitPolyp } from './net/api.js';
+import { RateLimitError, fetchReef, submitPolyp } from './net/api.js';
 import { Placement } from './placement.js';
 import { installFakeXr8, markerAt, removeFakeXr8 } from './tracking/fakeXr8.js';
 
@@ -249,6 +249,28 @@ describe('planting (#227)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(grow().disabled).toBe(true);
     expect(el('hint').textContent).toMatch(/Tap a spot/);
+  });
+
+  test('a visitor over the limit is told when to come back', async () => {
+    vi.mocked(submitPolyp).mockRejectedValue(new RateLimitError(90_000));
+    await readyToGrow();
+    grow().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grow().disabled).toBe(true);
+    expect(el('hint').textContent).toMatch(/Come back in 2 min/);
+  });
+
+  test('a failed Grow can be tried again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(submitPolyp).mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce(saved);
+    await readyToGrow();
+    grow().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grow().disabled).toBe(false);
+    grow().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(submitPolyp).toHaveBeenCalledTimes(2);
+    expect(el('hint').textContent).toMatch(/Grown/);
   });
 
   test('the server decides how soon the next polyp may be planted', async () => {

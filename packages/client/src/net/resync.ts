@@ -10,8 +10,11 @@
  */
 export interface ResyncDeps<S extends { version?: string }, M> {
   fetch(): Promise<S>;
-  /** Make the local copy match `state`. `first` is true until one succeeds. */
-  reconcile(state: S, first: boolean): void | Promise<void>;
+  /**
+   * Make the local copy match `state`. `first` is true until one succeeds.
+   * `stale` means a newer state follows right away; only ever with `first`.
+   */
+  reconcile(state: S, first: boolean, stale: boolean): void | Promise<void>;
   apply(msg: M): void;
   /** A new connection greeted us during a load. Forget local changes too. */
   onHello?(): void;
@@ -82,8 +85,9 @@ export class Resync<S extends { version?: string }, M> {
         const state = await this.deps.fetch();
         if (this.stopped) return;
         // Out of date already. Don't build it, unless there is nothing to show.
-        if (this.loaded && this.again && !this.matches(state)) continue;
-        await this.deps.reconcile(state, !this.loaded);
+        const stale = this.again && !this.matches(state);
+        if (this.loaded && stale) continue;
+        await this.deps.reconcile(state, !this.loaded, stale);
         if (this.stopped) return;
         this.loaded = true;
         // `again` was set by a hello that came in meanwhile. If it carried the
