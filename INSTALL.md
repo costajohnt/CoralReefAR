@@ -73,7 +73,7 @@ docker compose logs -f server
 
 Compose pulls `ghcr.io/costajohnt/coralreefar:latest`. Pin to a
 specific version for reproducibility — edit `docker-compose.yml` and
-replace `:latest` with `:vX.Y.Z`. Released versions appear at
+replace `:latest` with `:X.Y.Z` (no leading `v`). Released versions appear at
 <https://github.com/costajohnt/CoralReefAR/pkgs/container/coralreefar>.
 
 **Build from source (local dev or un-released changes):**

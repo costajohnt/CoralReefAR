@@ -31,6 +31,20 @@ function setupPlacementWithLastResult(): Placement {
   return placement;
 }
 
+describe('Placement.handleTap bounds', () => {
+  test('a tap further than the server allows is refused, a nearer one is not', () => {
+    const camera = new PerspectiveCamera(60, 1, 0.01, 30);
+    camera.position.set(0, 3, 0);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld(true);
+    const placement = new Placement(makeFakeReef(), camera, new Group());
+    // 3 m up, the view edge is about 1.7 m out.
+    expect(placement.handleTap(99, 50, 100, 100)).toBeNull();
+    expect(placement.getLast()).toBeNull();
+    expect(placement.handleTap(55, 50, 100, 100)).not.toBeNull();
+  });
+});
+
 describe('Placement.applyGesture', () => {
   test('no-op when no lastResult (tap never succeeded)', () => {
     const anchor = new Group();

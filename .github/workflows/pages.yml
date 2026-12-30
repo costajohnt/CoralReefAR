@@ -1,5 +1,7 @@
 name: Pages
 
+# Pushes to main are checked here, by the same jobs CI runs on pull requests, so
+# nothing deploys from a commit that fails them.
 on:
   push:
     branches: [main]
@@ -7,16 +9,19 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+
   build:
     name: Build static bundle
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -30,7 +35,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
@@ -45,6 +50,9 @@ jobs:
       - name: Assemble Pages bundle
         run: bash scripts/build-pages-index.sh
 
+      - name: Check references
+        run: node scripts/check-refs.mjs packages/client/dist
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
@@ -54,6 +62,9 @@ jobs:
     name: Deploy to GitHub Pages
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

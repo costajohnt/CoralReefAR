@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Scene, WebGLRenderer, type Mesh } from 'three';
-import { computeGestureFrame, type PublicPolyp, type Mat4Like, type TouchPair } from '@reef/shared';
+import { computeGestureFrame, type PublicPolyp, type TouchPair } from '@reef/shared';
 import { Reef } from './scene/reef.js';
 import { installLighting } from './scene/lighting.js';
 import { installSway } from './scene/currentSway.js';
@@ -17,6 +17,7 @@ import { readTrackerFromUrl, selectProvider, startWebXRIfRequested } from './tra
 import type { WebXRHitTestProvider } from './tracking/webxrHitTest.js';
 import { EightWallProvider } from './tracking/eightwall.js';
 import { applyAnchorPose } from './tracking/anchor.js';
+import { renderWithTracker } from './tracking/engineView.js';
 import { guidePlacement } from './tracking/placementGuide.js';
 import type { TrackingProvider } from '@reef/shared';
 
@@ -31,9 +32,9 @@ const SWAY_INSTALLED = Symbol('sway-installed');
 const PULSE_INSTALLED = Symbol('pulse-installed');
 
 export class App {
-  private readonly scene = new Scene();
-  private readonly camera: PerspectiveCamera;
-  private readonly renderer: WebGLRenderer;
+  readonly scene = new Scene();
+  readonly camera: PerspectiveCamera;
+  readonly renderer: WebGLRenderer;
   private readonly reef = new Reef();
   private readonly placement: Placement;
   private readonly picker: Picker;
@@ -58,6 +59,11 @@ export class App {
   private running = false;
   // True on the WebXR path, where three's session loop drives loop().
   private xrLoop = false;
+  // True when the 8th Wall engine drives loop() and sets the projection.
+  private engineLoop = false;
+  // The reef is on a known anchor. Later found events only move it.
+  private anchored = false;
+  private submitting = false;
   private loadFailed = false;
   // Previous frame of a two-finger gesture, or null when we aren't tracking one.
   private gesturePrev: TouchPair | null = null;
@@ -69,6 +75,8 @@ export class App {
       canvas: opts.canvas,
       antialias: true,
       alpha: true,
+      // The 8th Wall engine shares this context and expects it.
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
@@ -136,20 +144,28 @@ export class App {
     }
     if (!xrTracker) {
       this.setStatus('Starting camera…');
-      await this.startCamera();
       const preferred = requested === 'webxr' ? 'auto' : requested;
       if (preferred === 'auto' || preferred === 'eightwall') {
         await EightWallProvider.waitUntilReady();
       }
       this.tracker = selectProvider(preferred);
+      // The engine opens the camera itself; iOS allows one stream at a time.
+      if (this.tracker.onRender) this.opts.video.hidden = true;
+      else await this.startCamera();
       await this.tracker.init({
         markerImage: '',
         videoElement: this.opts.video,
         canvasElement: this.opts.canvas,
       });
+      // Until the marker is found, the reef would sit at the engine's origin.
+      this.reef.anchor.visible = false;
+      this.engineLoop = renderWithTracker(this.tracker, this, (t) => this.loop(t));
     }
     this.tracker.onAnchorFound(({ pose }) => {
       applyAnchorPose(this.reef.anchor, pose.elements);
+      this.fish.setWorldScale(this.reef.anchor.scale.x);
+      if (this.anchored) return;
+      this.anchored = true;
       this.reef.anchor.visible = true;
       // The tap that placed the reef can still deliver its touchend and click.
       if (this.xrLoop) this.placementLockedUntil = Date.now() + 500;
@@ -163,6 +179,7 @@ export class App {
       // Hide the reef entirely while the anchor is unknown so visitors don't
       // see the scene pinned to a stale pose. The picker hides too — they
       // can't place against a lost anchor.
+      this.anchored = false;
       this.reef.anchor.visible = false;
       this.picker.hide();
       this.placement.reset();
@@ -172,13 +189,14 @@ export class App {
       this.gesturePrev = null;
       this.setStatus('Looking for the reef…');
     });
-    this.tracker.onFrame((_pose: Mat4Like, _t: number) => { /* reserved */ });
+    // Before start(): an engine-driven loop can tick before it resolves.
+    this.running = true;
     await this.tracker.start();
+    if (!this.anchored && !this.xrLoop) this.setStatus('Looking for the reef…');
 
     void this.loadInitial();
     this.socket.connect();
-    this.running = true;
-    if (!this.xrLoop) requestAnimationFrame((t) => this.loop(t));
+    if (!this.xrLoop && !this.engineLoop) requestAnimationFrame((t) => this.loop(t));
   }
 
   /**
@@ -349,6 +367,8 @@ export class App {
   private handleTap(x: number, y: number): void {
     // Hidden means not placed yet, or the anchor is lost.
     if (!this.reef.anchor.visible) return;
+    // A new preview would re-enable Grow, then be wiped by the reply.
+    if (this.submitting) return;
     if (Date.now() < this.placementLockedUntil) return;
     const r = this.placement.handleTap(x, y, window.innerWidth, window.innerHeight);
     if (!r) {
@@ -366,6 +386,7 @@ export class App {
     const r = this.placement.getLast();
     if (!r) return;
     const s = this.picker.get();
+    this.submitting = true;
     this.picker.setSubmitting(true);
     try {
       const saved = await submitPolyp({
@@ -380,10 +401,9 @@ export class App {
       this.reef.addPolyp(saved, true);
       this.installSwayOnNewMeshes();
       this.mine?.planted(saved.id);
-      this.placementLockedUntil = Date.now() + 60 * 60 * 1000;
       this.picker.setSubmitting(false);
       this.picker.setCommittable(false);
-      this.picker.setHint('Grown. Come back in an hour to plant another.');
+      this.picker.setHint('Grown. Tap another spot to plant again.');
     } catch (e) {
       this.picker.setSubmitting(false);
       if (e instanceof RateLimitError) {
@@ -397,13 +417,18 @@ export class App {
         this.picker.setCommittable(false);
         this.picker.setHint(e.message);
       } else {
-        this.picker.setCommittable(true);
+        // The anchor can be lost, and the preview with it, while we wait.
+        const canRetry = this.placement.getLast() !== null;
+        this.picker.setCommittable(canRetry);
+        const next = canRetry ? 'Tap Grow to retry.' : 'Tap a spot to try again.';
         const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
         this.picker.setHint(offline
-          ? 'You appear to be offline. Reconnect and tap Grow again.'
-          : 'The reef didn\u2019t save your polyp. Tap Grow to retry.');
+          ? `You appear to be offline. Reconnect first. ${next}`
+          : `The reef didn\u2019t save your polyp. ${next}`);
         console.error(e);
       }
+    } finally {
+      this.submitting = false;
     }
   }
 
@@ -440,7 +465,8 @@ export class App {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    // The engine sends a new projection for the new canvas size.
+    if (!this.engineLoop) this.camera.updateProjectionMatrix();
   }
 
   private setStatus(text: string): void {
@@ -458,6 +484,6 @@ export class App {
     this.eco.update(dt);
     this.reef.animateGrowth(t);
     this.renderer.render(this.scene, this.camera);
-    if (!this.xrLoop) requestAnimationFrame((tt) => this.loop(tt));
+    if (!this.xrLoop && !this.engineLoop) requestAnimationFrame((tt) => this.loop(tt));
   }
 }

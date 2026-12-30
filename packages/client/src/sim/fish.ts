@@ -7,6 +7,8 @@ import { MAX_FISH } from '@reef/shared';
  * Tiny flocking school. Keeps all agents in a bounded sphere around the reef,
  * updates positions in-place each frame. Pure client, no state.
  */
+const FISH_SIZE_M = 0.015;
+
 export class FishSchool {
   private readonly positions: Float32Array;
   private readonly velocities: Float32Array;
@@ -36,7 +38,7 @@ export class FishSchool {
     this.attrPos = new BufferAttribute(this.positions, 3);
     g.setAttribute('position', this.attrPos);
     const m = new PointsMaterial({
-      size: 0.015,
+      size: FISH_SIZE_M,
       color: new Color(0xffe9a8),
       transparent: true,
       opacity: 0.85,
@@ -44,6 +46,11 @@ export class FishSchool {
     });
     this.points = new Points(g, m);
     this.setPopulation(count);
+  }
+
+  /** Point sizes ignore the scale of the group they are in, so pass it on. */
+  setWorldScale(scale: number): void {
+    (this.points.material as PointsMaterial).size = FISH_SIZE_M * scale;
   }
 
   population(): number { return this.active; }

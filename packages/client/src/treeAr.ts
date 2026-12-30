@@ -1,4 +1,5 @@
 import { TreeApp } from './treeApp.js';
+import { startFailureText } from './tracking/eightwall.js';
 
 const startBtn = document.getElementById('startBtn') as HTMLButtonElement;
 const landing = document.getElementById('landing')!;
@@ -16,7 +17,7 @@ startBtn.addEventListener('click', async () => {
     await app.start();
   } catch (e) {
     console.error(e);
-    statusEl.textContent = 'Could not start. Check camera permissions.';
+    statusEl.textContent = startFailureText(e);
     statusEl.classList.remove('hidden');
   }
 });

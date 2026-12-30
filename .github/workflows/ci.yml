@@ -1,8 +1,8 @@
 name: CI
 
+# Pushes to main are not listed: the Pages workflow runs the same checks on them
+# before it deploys.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -14,135 +14,39 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+
+  # Jobs of a reusable workflow report as "Checks / <job>". Branch protection
+  # requires the two plain names below, so these jobs carry them. A skipped job
+  # counts as passing there, hence `always()` and the explicit test: anything
+  # but success (failure, cancelled, skipped) fails them. The result covers the
+  # whole call, so both fail when either check does.
   build-and-test:
     name: Build and test
+    needs: checks
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 5
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Set up Node.js
-        # Matches the LTS major the production Docker image runs on, so unit
-        # tests exercise the same runtime that ships.
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Entrypoint tests
-        run: sh infra/docker-entrypoint.test.sh
-
-      - name: Typecheck
-        run: pnpm -r typecheck
-
-      - name: Build
-        run: pnpm -r build
-
-      - name: Shared tests
-        run: pnpm --filter @reef/shared test
-
-      - name: Generator tests
-        run: pnpm --filter @reef/generator test
-
-      - name: Server tests
-        run: pnpm --filter @reef/server test
-
-      - name: Client tests
-        run: pnpm --filter @reef/client test
-
-      - name: Summary
-        if: always()
+      - name: Require the checks to have passed
+        env:
+          RESULT: ${{ needs.checks.result }}
         run: |
-          {
-            echo "## CoralReefAR CI"
-            echo ""
-            echo "- Node: $(node --version)"
-            echo "- pnpm: $(pnpm --version)"
-            echo "- Commit: \`${GITHUB_SHA}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload client bundle
-        if: success()
-        uses: actions/upload-artifact@v7
-        with:
-          name: client-dist-${{ github.sha }}
-          path: packages/client/dist
-          retention-days: 7
-          if-no-files-found: error
+          echo "Checks: $RESULT"
+          [ "$RESULT" = success ]
 
   docker-build:
     name: Docker build
+    needs: checks
+    if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Build server image
-        run: docker build -f infra/Dockerfile.server -t reef-server:ci .
-
-      - name: Smoke test /healthz
+      - name: Require the checks to have passed
+        env:
+          RESULT: ${{ needs.checks.result }}
         run: |
-          docker run -d --name reef -p 8787:8787 -e ADMIN_TOKEN="$(openssl rand -hex 32)" reef-server:ci
-          ok=0
-          for _ in $(seq 1 30); do
-            if curl -fsS http://localhost:8787/healthz >/dev/null; then ok=1; break; fi
-            sleep 2
-          done
-          docker logs reef || true
-          docker rm -f reef >/dev/null 2>&1 || true
-          if [ "$ok" != "1" ]; then echo "::error::/healthz never came up"; exit 1; fi
-
-      - name: Verify the server runs as a non-root user
-        run: |
-          # The entrypoint drops privileges to "reef" before exec'ing the
-          # command, so this prints reef's (non-zero) uid.
-          uid=$(docker run --rm reef-server:ci sh -c 'id -u')
-          echo "server process uid: $uid"
-          if [ -z "$uid" ] || [ "$uid" = "0" ]; then
-            echo "::error::container did not run as a non-root user (uid='$uid')"; exit 1
-          fi
-
-      - name: Backup smoke (Litestream replicate + restore against local S3)
-        run: sh infra/litestream-smoke.sh reef-server:ci
-
-      - name: Backups stay off without replica secrets
-        run: |
-          out=$(docker run --rm reef-server:ci true 2>&1)
-          echo "$out"
-          if [ "$out" != "[entrypoint] backups disabled: no Litestream replica configured (BUCKET_NAME unset)" ]; then
-            echo "::error::expected exactly one 'backups disabled' line"; exit 1
-          fi
-
-      - name: Smoke test the Fly volume path (DB on /data, written as non-root)
-        run: |
-          docker volume create reef-ci-data >/dev/null
-          docker run -d --name reefvol -e DB_PATH=/data/reef.db -e ADMIN_TOKEN="$(openssl rand -hex 32)" \
-            -v reef-ci-data:/data -p 8788:8787 reef-server:ci
-          ok=0
-          for _ in $(seq 1 30); do
-            if curl -fsS http://localhost:8788/healthz >/dev/null; then ok=1; break; fi
-            sleep 2
-          done
-          docker logs reefvol || true
-          # The entrypoint chowns /data and drops to reef, so the DB written to
-          # the volume must be reef-owned.
-          owner=$(docker exec reefvol sh -c 'stat -c "%U" /data/reef.db' 2>/dev/null || echo MISSING)
-          docker rm -f reefvol >/dev/null 2>&1 || true
-          docker volume rm reef-ci-data >/dev/null 2>&1 || true
-          if [ "$ok" != "1" ]; then echo "::error::/healthz (volume) never came up"; exit 1; fi
-          if [ "$owner" != "reef" ]; then
-            echo "::error::/data/reef.db owner is '$owner', expected reef"; exit 1
-          fi
+          echo "Checks: $RESULT"
+          [ "$RESULT" = success ]

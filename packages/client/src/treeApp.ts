@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Raycaster, Scene, Vector2, WebGLRenderer } from 'three';
-import type { Mat4Like, PublicTreePolyp } from '@reef/shared';
+import type { PublicTreePolyp } from '@reef/shared';
 import { TreeReef } from './tree/reef.js';
 import { AttachIndicators } from './tree/indicators.js';
 import { TreePlacement } from './tree/placement.js';
@@ -19,6 +19,7 @@ import {
 } from './tree/state.js';
 import { createEffects } from './tree/effects.js';
 import { applyAnchorPose } from './tracking/anchor.js';
+import { renderWithTracker } from './tracking/engineView.js';
 import { readTrackerFromUrl, selectProvider } from './tracking/index.js';
 import { EightWallProvider } from './tracking/eightwall.js';
 import type { TrackingProvider } from '@reef/shared';
@@ -47,9 +48,9 @@ const SWAY_INSTALLED = Symbol('sway-installed');
 const PULSE_INSTALLED = Symbol('pulse-installed');
 
 export class TreeApp {
-  private readonly scene = new Scene();
-  private readonly camera: PerspectiveCamera;
-  private readonly renderer: WebGLRenderer;
+  readonly scene = new Scene();
+  readonly camera: PerspectiveCamera;
+  readonly renderer: WebGLRenderer;
   private readonly treeReef = new TreeReef();
   private readonly attachIndicators = new AttachIndicators();
   private readonly placement: TreePlacement;
@@ -60,6 +61,10 @@ export class TreeApp {
   private effects!: ReturnType<typeof createEffects>;
   private state: TreeState;
   private running = false;
+  // True when the 8th Wall engine drives loop() and sets the projection.
+  private engineLoop = false;
+  // The tree is on a known anchor. Later found events only move it.
+  private anchored = false;
   private seaLife?: SeaLifeController;
   private readonly hintEl: HTMLElement;
   private readonly statusEl: HTMLElement;
@@ -77,6 +82,8 @@ export class TreeApp {
       canvas: opts.canvas,
       antialias: true,
       alpha: true,
+      // The 8th Wall engine shares this context and expects it.
+      preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
@@ -107,23 +114,22 @@ export class TreeApp {
     // The markerless WebXR path (#116) is phone-reef only; tree keeps the marker path.
     const requested = readTrackerFromUrl();
     const preferred = requested === 'webxr' ? 'auto' : requested;
-    // Noop tracker renders into the canvas without a video feed; skipping
-    // camera init makes desktop + headless testing viable without real
-    // permissions or a real camera device.
-    if (preferred !== 'noop') {
-      this.setStatus('Starting camera…');
-      await this.startCamera();
-    }
-
+    if (preferred !== 'noop') this.setStatus('Starting camera…');
     if (preferred === 'auto' || preferred === 'eightwall') {
       await EightWallProvider.waitUntilReady();
     }
     this.tracker = selectProvider(preferred);
+    // The engine opens the camera itself; iOS allows one stream at a time.
+    // An explicit noop skips the camera, which makes desktop and headless
+    // testing viable without real permissions or a real camera device.
+    if (this.tracker.onRender) this.opts.video.hidden = true;
+    else if (preferred !== 'noop') await this.startCamera();
     await this.tracker.init({
       markerImage: '',
       videoElement: this.opts.video,
       canvasElement: this.opts.canvas,
     });
+    this.engineLoop = renderWithTracker(this.tracker, this, (t) => this.loop(t));
 
     this.effects = createEffects({
       placement: this.placement,
@@ -138,12 +144,15 @@ export class TreeApp {
 
     this.tracker.onAnchorFound(({ pose }) => {
       applyAnchorPose(this.treeReef.anchor, pose.elements, this.anchorScale);
+      if (this.anchored) return;
+      this.anchored = true;
       this.treeReef.anchor.visible = true;
       this.setStatus('Tap a glowing dot to attach your branch.');
       this.picker.show();
     });
 
     this.tracker.onAnchorLost(() => {
+      this.anchored = false;
       this.treeReef.anchor.visible = false;
       this.picker.hide();
       this.placement.reset();
@@ -151,17 +160,17 @@ export class TreeApp {
       this.setStatus('Looking for the marker…');
     });
 
-    this.tracker.onFrame((_pose: Mat4Like, _t: number) => { /* reserved */ });
-
     this.wirePicker();
     this.wireTap();
     this.wireSocket();
 
+    // Before start(): an engine-driven loop can tick before it resolves.
+    this.running = true;
     await this.tracker.start();
+    if (!this.anchored) this.setStatus('Looking for the marker…');
 
     void this.loadInitial();
-    this.running = true;
-    requestAnimationFrame((t) => this.loop(t));
+    if (!this.engineLoop) requestAnimationFrame((t) => this.loop(t));
   }
 
   stop(): void {
@@ -338,7 +347,8 @@ export class TreeApp {
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    // The engine sends a new projection for the new canvas size.
+    if (!this.engineLoop) this.camera.updateProjectionMatrix();
   }
 
   private setStatus(text: string): void {
@@ -352,6 +362,6 @@ export class TreeApp {
     this.swayClock.value = tSec;
     this.seaLife?.update(tSec);
     this.renderer.render(this.scene, this.camera);
-    requestAnimationFrame((tt) => this.loop(tt));
+    if (!this.engineLoop) requestAnimationFrame((tt) => this.loop(tt));
   }
 }

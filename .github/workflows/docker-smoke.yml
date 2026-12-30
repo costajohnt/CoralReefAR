@@ -38,11 +38,14 @@ jobs:
 
       - name: Run container
         run: |
+          ADMIN_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$ADMIN_TOKEN"
+          export ADMIN_TOKEN
           docker run -d \
             --name coralreef-smoke \
             -p 8787:8787 \
-            -e ADMIN_TOKEN="$(openssl rand -hex 32)" \
-            -e CORS_ORIGINS=* \
+            -e ADMIN_TOKEN \
+            -e CORS_ORIGINS=https://reef.example \
             ghcr.io/costajohnt/coralreefar:latest
 
       - name: Wait for /healthz

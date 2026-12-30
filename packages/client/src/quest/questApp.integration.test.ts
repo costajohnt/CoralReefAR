@@ -379,21 +379,21 @@ describe('QuestApp integration', () => {
     expect(internal.lastHeadForward).toBe(fwd);
   });
 
-  it('adoptRestoredAnchor releases the XRAnchor and bails if session ended mid-restore', async () => {
+  it('adoptAnchor releases the XRAnchor and bails if session ended mid-restore', async () => {
     // Round-10 audit guard regression: a restorePersistentAnchor promise
     // can resolve AFTER the user ended the session. Without the
-    // `if (!this.session)` guard, we'd parent the anchor's Object3D into
+    // session guard, we'd parent the anchor's Object3D into
     // a scene attached to a dead session and call loadReef on it.
     const app = new QuestApp(mockUi());
     const internal = app as unknown as {
       session: XRSession | null;
-      adoptRestoredAnchor: (a: XRAnchor) => Promise<void>;
+      adoptAnchor: (a: XRAnchor, session: XRSession, isNew: boolean) => Promise<void>;
       reefAnchor: object | null;
     };
     internal.session = null; // simulate session-already-ended
     const deleteSpy = vi.fn();
     const anchor = { delete: deleteSpy } as unknown as XRAnchor;
-    await internal.adoptRestoredAnchor(anchor);
+    await internal.adoptAnchor(anchor, {} as XRSession, false);
     expect(deleteSpy).toHaveBeenCalledTimes(1);
     expect(internal.reefAnchor).toBeNull();
   });
@@ -429,7 +429,10 @@ describe('QuestApp integration', () => {
         getViewerPose: () => null,
       } as unknown as XRFrame;
       internal.onXRFrame(frameStub);
-      // restorePersistentAnchor was called and rejected; let the catch run.
+      // restorePersistentAnchor was called and rejected. The handle is only
+      // dropped once another frame shows the session is still alive.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      internal.onXRFrame(frameStub);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(restoreReject).toHaveBeenCalledTimes(1);
       expect(window.localStorage.getItem('reef.questAnchorHandle')).toBeNull();
