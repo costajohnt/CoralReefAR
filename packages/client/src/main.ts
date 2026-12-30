@@ -1,4 +1,5 @@
 import { App } from './app.js';
+import { startFailureText } from './tracking/eightwall.js';
 
 const startBtn = document.getElementById('startBtn') as HTMLButtonElement;
 const landing = document.getElementById('landing')!;
@@ -14,7 +15,7 @@ startBtn.addEventListener('click', async () => {
     await app.start();
   } catch (e) {
     console.error(e);
-    status.textContent = 'Could not start. Check camera permissions.';
+    status.textContent = startFailureText(e);
     status.classList.remove('hidden');
   }
 });

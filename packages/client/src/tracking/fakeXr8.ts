@@ -45,7 +45,12 @@ export function installFakeXr8(cameraStatus = 'hasVideo'): FakeXr8 {
     GlTextureRenderer: { pipelineModule: () => 'gltexturerenderer' },
     addCameraPipelineModules: vi.fn((m: typeof modules) => { modules = m; }),
     clearCameraPipelineModules: vi.fn(() => { modules = []; }),
-    run: vi.fn(() => { bridge().onCameraStatusChange({ status: cameraStatus }); }),
+    run: vi.fn(() => {
+      bridge().onCameraStatusChange({ status: cameraStatus });
+      if (cameraStatus !== 'hasVideo') return;
+      bridge().onStart({ canvasWidth: 390, canvasHeight: 844 });
+      bridge().onUpdate({ processCpuResult: {} });
+    }),
     stop: vi.fn(),
   };
   (window as unknown as { XR8?: unknown }).XR8 = xr8;

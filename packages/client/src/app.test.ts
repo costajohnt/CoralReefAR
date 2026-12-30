@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Matrix4, Quaternion, Vector3, type PerspectiveCamera, type Scene } from 'three';
+import { Matrix4, Quaternion, Vector3, type PerspectiveCamera, type Points, type PointsMaterial, type Scene } from 'three';
 import indexHtml from '../index.html?raw';
 
 /** Stands in for WebGLRenderer, which needs a real GL context. */
@@ -8,7 +8,7 @@ const renderer = vi.hoisted(() => ({
   setPixelRatio: vi.fn(),
   setClearColor: vi.fn(),
   setSize: vi.fn(),
-  render: vi.fn(),
+  render: vi.fn((..._args: unknown[]) => { renderer.calls.push('render'); }),
   autoClear: true,
   resetState: vi.fn(() => { renderer.calls.push('reset'); }),
   clearDepth: vi.fn(() => { renderer.calls.push('clear depth'); }),
@@ -223,6 +223,19 @@ describe('planting (#227)', () => {
     expect(grow().disabled).toBe(true);
   });
 
+  test('a failed Grow whose preview is gone asks for a new spot', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let fail!: (e: Error) => void;
+    vi.mocked(submitPolyp).mockReturnValue(new Promise((_r, reject) => { fail = reject; }));
+    await readyToGrow();
+    grow().click();
+    vi.mocked(Placement.prototype.getLast).mockReturnValue(null);
+    fail(new Error('500'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grow().disabled).toBe(true);
+    expect(el('hint').textContent).toMatch(/Tap a spot/);
+  });
+
   test('the server decides how soon the next polyp may be planted', async () => {
     vi.mocked(submitPolyp).mockResolvedValue(saved);
     await readyToGrow();
@@ -268,14 +281,16 @@ describe('App on the marker path (#219)', () => {
     fake.bridge().onRender();
 
     expect(renderer.autoClear).toBe(false);
-    expect(renderer.calls).toEqual(['reset', 'clear depth']);
+    expect(renderer.calls).toEqual(['reset', 'clear depth', 'render']);
     expect(renderer.render).toHaveBeenCalledTimes(1);
     const camera = renderer.render.mock.lastCall![1] as PerspectiveCamera;
     expect(camera.position.toArray()).toEqual([0, 2, 0.5]);
     window.dispatchEvent(new Event('resize'));
     expect(camera.projectionMatrix.elements).toEqual(projection);
 
-    fake.emit('reality.imagefound', markerAt(0, 0, 0));
+    fake.emit('reality.imagefound', markerAt(0, 0, 0, 0.35));
+    const fish = (renderer.render.mock.lastCall![0] as Scene).getObjectByProperty('isPoints', true) as Points;
+    expect((fish.material as PointsMaterial).size).toBeCloseTo(0.03, 5); // twice the 0.015 m fish
     expect(el('status').textContent).toMatch(/Tap a spot/);
     expect(el('picker').classList.contains('hidden')).toBe(false);
     fake.emit('reality.imagelost', { name: 'pedestal' });

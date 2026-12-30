@@ -163,6 +163,7 @@ export class App {
     }
     this.tracker.onAnchorFound(({ pose }) => {
       applyAnchorPose(this.reef.anchor, pose.elements);
+      this.fish.setWorldScale(this.reef.anchor.scale.x);
       if (this.anchored) return;
       this.anchored = true;
       this.reef.anchor.visible = true;
@@ -417,11 +418,13 @@ export class App {
         this.picker.setHint(e.message);
       } else {
         // The anchor can be lost, and the preview with it, while we wait.
-        this.picker.setCommittable(this.placement.getLast() !== null);
+        const canRetry = this.placement.getLast() !== null;
+        this.picker.setCommittable(canRetry);
+        const next = canRetry ? 'Tap Grow to retry.' : 'Tap a spot to try again.';
         const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
         this.picker.setHint(offline
-          ? 'You appear to be offline. Reconnect and tap Grow again.'
-          : 'The reef didn\u2019t save your polyp. Tap Grow to retry.');
+          ? `You appear to be offline. Reconnect first. ${next}`
+          : `The reef didn\u2019t save your polyp. ${next}`);
         console.error(e);
       }
     } finally {

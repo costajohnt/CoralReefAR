@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import { EightWallProvider, MARKER_SIZE_M } from './eightwall.js';
+import { EightWallProvider, MARKER_SIZE_M, startFailureText } from './eightwall.js';
 import { installFakeXr8, markerAt, removeFakeXr8 } from './fakeXr8.js';
 
 // XR8 is a runtime-only global set by the 8th Wall engine script. Tests
@@ -102,9 +102,34 @@ describe('EightWallProvider with the engine running (#219)', () => {
     expect(projection).toBe(intrinsics);
   });
 
-  test('start resolves once the camera is live', async () => {
-    const { provider } = await started();
-    await expect(provider.start()).resolves.toBeUndefined();
+  test('start tells the engine the canvas size, and so does a resize', async () => {
+    const { fake, provider } = await started();
+    await provider.start();
+    const cam = () => fake.xr8.XrController.updateCameraProjectionMatrix.mock.lastCall![0].cam;
+    expect(cam()).toMatchObject({ pixelRectWidth: 390, pixelRectHeight: 844 });
+    fake.bridge().onCanvasSizeChange({ canvasWidth: 844, canvasHeight: 390 });
+    expect(cam()).toMatchObject({ pixelRectWidth: 844, pixelRectHeight: 390 });
+  });
+
+  test('a failure after the camera opened still rejects start', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { fake, provider } = await started();
+    fake.xr8.run.mockImplementation(() => {
+      fake.bridge().onCameraStatusChange({ status: 'hasVideo' });
+      fake.bridge().onException(new Error('no runtime'));
+    });
+    await expect(provider.start()).rejects.toThrow('no runtime');
+  });
+
+  test('refused motion access is not reported as a camera problem', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { fake, provider } = await started();
+    fake.xr8.run.mockImplementation(() => {
+      fake.bridge().onException({ type: 'permission', permission: 'devicemotion', status: 'denied' });
+    });
+    const error = await provider.start().catch((e: unknown) => e);
+    expect(startFailureText(error)).toMatch(/motion access/);
+    expect(startFailureText(new Error('other'))).toMatch(/camera/);
   });
 
   test('start rejects when the camera is refused', async () => {
@@ -131,6 +156,7 @@ describe('EightWallProvider with the engine running (#219)', () => {
   test('isSupported is false where the engine refuses to run', () => {
     const fake = installFakeXr8();
     expect(EightWallProvider.isSupported()).toBe(true);
+    expect(fake.xr8.XrDevice.isDeviceBrowserCompatible).toHaveBeenCalledWith({ allowedDevices: 'mobile' });
     fake.xr8.XrDevice.isDeviceBrowserCompatible.mockReturnValue(false);
     expect(EightWallProvider.isSupported()).toBe(false);
   });
