@@ -10,9 +10,9 @@ export type TrackerName = 'eightwall' | 'noop' | 'webxr' | 'auto';
 export function selectProvider(preferred: TrackerName = 'auto'): TrackingProvider {
   if (preferred === 'eightwall') return new EightWallProvider();
   if (preferred === 'noop') return new NoopProvider();
-  if (EightWallProvider.isAvailable()) return new EightWallProvider();
+  if (EightWallProvider.isSupported()) return new EightWallProvider();
   // Noop gives a usable desktop/dev experience (fixed anchor in front of the
-  // camera) when the 8th Wall engine isn't loaded.
+  // camera) when the 8th Wall engine isn't loaded or can't run.
   return new NoopProvider();
 }
 

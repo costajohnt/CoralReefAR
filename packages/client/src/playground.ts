@@ -80,12 +80,15 @@ const mine = undoBtn
   : null;
 
 let currentSeed = Math.floor(Math.random() * 0xffffffff);
+let submitting = false;
 
 if (config.mode === 'interactive') {
   picker.show();
   const exportBtn = document.getElementById('exportBtn') as HTMLButtonElement | null;
   if (exportBtn) wireExportButton(exportBtn, reef, (t) => { hintEl.textContent = t; });
   canvas.addEventListener('click', (e) => {
+    // A new preview would re-enable Grow, then be wiped by the reply.
+    if (submitting) return;
     const rect = canvas.getBoundingClientRect();
     const ndc = new Vector2(
       ((e.clientX - rect.left) / rect.width) * 2 - 1,
@@ -127,6 +130,7 @@ if (config.mode === 'interactive') {
     const r = placement.getLast();
     if (!r) return;
     const s = picker.get();
+    submitting = true;
     picker.setSubmitting(true);
     try {
       const saved = await submitPolyp({
@@ -154,6 +158,8 @@ if (config.mode === 'interactive') {
         hintEl.textContent = 'Server rejected the polyp. Check the console.';
         console.error(e);
       }
+    } finally {
+      submitting = false;
     }
   });
 }

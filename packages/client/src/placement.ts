@@ -17,6 +17,8 @@ export interface PlacementResult {
 
 const MIN_SCALE = 0.3;
 const MAX_SCALE = 3;
+// The server refuses any coordinate further than this from the anchor.
+const MAX_COORD = 1;
 const pedestalPlane = new Plane(new Vector3(0, 1, 0), 0);
 
 export class Placement {
@@ -63,6 +65,7 @@ export class Placement {
     this.invAnchor.copy(this.anchor.matrixWorld).invert();
     const localPoint = worldPoint.clone().applyMatrix4(this.invAnchor);
     const nudged = this.reef.densityNudge(localPoint, 0.04);
+    if (Math.max(...nudged.toArray().map(Math.abs)) > MAX_COORD) return null;
     const localNormal = worldNormal.clone().transformDirection(this.invAnchor).normalize();
     const orientation = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), localNormal);
 
