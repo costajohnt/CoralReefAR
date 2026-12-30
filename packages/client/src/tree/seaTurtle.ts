@@ -56,7 +56,7 @@ export class SeaTurtle {
     this.direction = params.direction ?? 1;
 
     // Shell: flattened, slightly elongated sphere. Forward points along -Z
-    // so lookAt orients properly.
+    // (see update()).
     const shellMat = new MeshStandardMaterial({
       color: SHELL_COLOR,
       emissive: SHELL_EMISSIVE,
@@ -158,7 +158,8 @@ export class SeaTurtle {
       0,
       Math.cos(angle) * this.direction,
     );
-    this.group.lookAt(this.group.position.clone().add(tangent));
+    // lookAt turns +Z to the target and the model faces -Z, so aim behind it.
+    this.group.lookAt(this.group.position.clone().sub(tangent));
 
     // Flipper stroke: slow sinuous paddle. Front pair dominant, rear pair
     // smaller counter-movement for realism. Rotation around local Z tilts

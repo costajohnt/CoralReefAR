@@ -136,15 +136,13 @@ export class Clownfish {
     const yBob = Math.sin(clockSec * 1.7 + this.phaseRad) * 0.012;
     this.group.position.set(x, this.orbitHeight + yBob, z);
 
-    const ahead =
-      this.direction * ((clockSec + 0.05) / this.orbitPeriodSec) * Math.PI * 2 +
-      this.phaseRad;
-    const lookTarget = new Vector3(
-      Math.cos(ahead) * this.orbitRadius,
-      this.orbitHeight + yBob,
-      Math.sin(ahead) * this.orbitRadius,
+    const tangent = new Vector3(
+      -Math.sin(angle) * this.direction,
+      0,
+      Math.cos(angle) * this.direction,
     );
-    this.group.lookAt(lookTarget);
+    // lookAt turns +Z to the target and the model faces -Z, so aim behind it.
+    this.group.lookAt(this.group.position.clone().sub(tangent));
 
     // Faster, livelier tail wag than the shark.
     this.tailNode.rotation.y = Math.sin(clockSec * 6.5 + this.phaseRad) * 0.35;

@@ -17,7 +17,10 @@ describe('arrivalGlow', () => {
     const late = arrivalGlow(ARRIVAL_HIGHLIGHT_SEC * 0.9, false)!;
     expect(start.opacity).toBeGreaterThan(late.opacity);
     expect(arrivalGlow(ARRIVAL_HIGHLIGHT_SEC + 0.01, false)).toBeNull();
-    expect(arrivalGlow(-1, false)).toBeNull();
+  });
+
+  test('a frame stamped just before the arrival shows the start, not the end', () => {
+    expect(arrivalGlow(-0.01, false)).toEqual(arrivalGlow(0, false));
   });
 
   test('the polyp glow boost starts high and decays to zero', () => {

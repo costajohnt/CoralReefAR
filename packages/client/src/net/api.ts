@@ -2,12 +2,11 @@ import type { Polyp, ReefState } from '@reef/shared';
 import type { PolypInputPayload } from '@reef/shared';
 import { OWNER_HEADER } from '@reef/shared';
 import { getOwnerToken } from './owner.js';
-import { roomApi, throwIfRoomError } from './room.js';
-
-const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
+import { throwIfRoomError } from './room.js';
+import { apiUrl } from './urls.js';
 
 export async function fetchReef(): Promise<ReefState> {
-  const r = await fetch(`${BASE}${roomApi('/reef')}`);
+  const r = await fetch(apiUrl('/reef'));
   await throwIfRoomError(r);
   if (!r.ok) throw new Error(`fetchReef ${r.status}`);
   return r.json() as Promise<ReefState>;
@@ -19,7 +18,7 @@ async function ownerHeaders(): Promise<Record<string, string>> {
 }
 
 export async function submitPolyp(input: PolypInputPayload): Promise<Polyp> {
-  const r = await fetch(`${BASE}${roomApi('/reef/polyp')}`, {
+  const r = await fetch(apiUrl('/reef/polyp'), {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(await ownerHeaders()) },
     body: JSON.stringify(input),
@@ -44,7 +43,7 @@ export class RateLimitError extends Error {
 export async function fetchMyPolypIds(): Promise<number[]> {
   const headers = await ownerHeaders();
   if (!headers[OWNER_HEADER]) return [];
-  const r = await fetch(`${BASE}${roomApi('/reef/mine')}`, { headers });
+  const r = await fetch(apiUrl('/reef/mine'), { headers });
   if (!r.ok) throw new Error(`fetchMyPolypIds ${r.status}`);
   return ((await r.json()) as { ids: number[] }).ids;
 }
@@ -56,7 +55,7 @@ export async function fetchMyPolypIds(): Promise<number[]> {
 export async function undoPolyp(id: number): Promise<void> {
   const headers = await ownerHeaders();
   if (!headers[OWNER_HEADER]) throw new UndoError('no_owner');
-  const r = await fetch(`${BASE}${roomApi(`/reef/polyp/${id}/undo`)}`, { method: 'POST', headers });
+  const r = await fetch(apiUrl(`/reef/polyp/${id}/undo`), { method: 'POST', headers });
   if (r.ok) return;
   await throwIfRoomError(r);
   const body = (await r.json().catch(() => ({}))) as { error?: string };

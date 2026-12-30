@@ -5,7 +5,7 @@ import { AttachIndicators } from './tree/indicators.js';
 import { TreePlacement } from './tree/placement.js';
 import { installUnderwaterLighting } from './tree/scene.js';
 import { fetchTree, hideAdminOnlyControls, TreeSocket, defaultTreeWsUrl } from './tree/api.js';
-import { RoomError, roomQuery } from './net/room.js';
+import { RoomError, roomLabel, showRoomBadge } from './net/room.js';
 import { TreePicker, TREE_VARIANTS } from './ui/treePicker.js';
 import { installSeaLife, type SeaLifeController } from './tree/seaLife.js';
 import { installSway } from './scene/currentSway.js';
@@ -68,14 +68,11 @@ export class TreeApp {
   private seaLife?: SeaLifeController;
   private readonly hintEl: HTMLElement;
   private readonly statusEl: HTMLElement;
-  private readonly apiBase: string;
   private readonly anchorScale: number;
 
   constructor(readonly opts: TreeAppOptions) {
     this.statusEl = opts.statusEl;
 
-    const params = new URLSearchParams(globalThis.location?.search ?? '');
-    this.apiBase = params.get('api') ?? '';
     this.anchorScale = readScaleFromUrl();
 
     this.renderer = new WebGLRenderer({
@@ -137,7 +134,6 @@ export class TreeApp {
       indicators: this.attachIndicators,
       picker: this.picker,
       hintEl: this.hintEl,
-      apiBase: this.apiBase,
       dispatch: (action) => this.dispatch(action),
       addPiecesAndRefresh: (polyps) => this.addPiecesAndRefresh(polyps),
     });
@@ -252,8 +248,13 @@ export class TreeApp {
       });
     };
 
-    canvas.addEventListener('click', (e) => handleTap(e.clientX, e.clientY));
+    // One touch tap fires touchend and then a synthesized click.
+    let lastTouchEnd = -Infinity;
+    canvas.addEventListener('click', (e) => {
+      if (e.timeStamp - lastTouchEnd > 500) handleTap(e.clientX, e.clientY);
+    });
     canvas.addEventListener('touchend', (e) => {
+      lastTouchEnd = e.timeStamp;
       if (e.touches.length > 0) return;
       const t = e.changedTouches[0];
       if (t) handleTap(t.clientX, t.clientY);
@@ -261,13 +262,7 @@ export class TreeApp {
   }
 
   private wireSocket(): void {
-    const buildUrl = (): string => {
-      if (this.apiBase) {
-        return this.apiBase.replace(/^http/, 'ws') + '/ws/tree' + roomQuery();
-      }
-      return defaultTreeWsUrl();
-    };
-    this.socket = new TreeSocket(buildUrl());
+    this.socket = new TreeSocket(defaultTreeWsUrl());
     this.socket.on((msg) => {
       if (msg.type === 'tree_hello') {
         // Initial state fetched via HTTP.
@@ -293,7 +288,12 @@ export class TreeApp {
 
   private async loadInitial(): Promise<void> {
     try {
-      const { polyps, adminGated } = await fetchTree(this.apiBase);
+      const { polyps, adminGated, room } = await fetchTree();
+      const badge = document.getElementById('mode-badge');
+      if (room && badge) {
+        showRoomBadge(badge, roomLabel(room));
+        badge.style.display = 'block'; // hidden for `main`
+      }
       hideAdminOnlyControls(adminGated);
       this.addPiecesAndRefresh(polyps);
     } catch (e) {

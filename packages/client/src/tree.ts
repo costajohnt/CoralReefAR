@@ -22,7 +22,7 @@ import { TreeReef } from './tree/reef.js';
 import { AttachIndicators } from './tree/indicators.js';
 import { TreePlacement } from './tree/placement.js';
 import { fetchTree, TreeSocket, defaultTreeWsUrl, hideAdminOnlyControls } from './tree/api.js';
-import { RoomError, roomLabel, roomQuery, showRoomBadge } from './net/room.js';
+import { RoomError, roomLabel, showRoomBadge } from './net/room.js';
 import { TREE_VARIANTS, TreePicker } from './ui/treePicker.js';
 import { computeOrbitPose } from './playground/autoOrbit.js';
 import { installSeaLife } from './tree/seaLife.js';
@@ -133,7 +133,7 @@ const hintEl = document.getElementById('hint')!;
 
 const effects = createEffects({
   placement, treeReef, indicators: attachIndicators, picker,
-  hintEl, apiBase: config.apiBase,
+  hintEl,
   dispatch: (action) => dispatch(action),
   addPiecesAndRefresh,
 });
@@ -261,7 +261,7 @@ resize();
 // ------------------------------------------------------------------
 (async () => {
   try {
-    const { polyps, adminGated, room } = await fetchTree(config.apiBase);
+    const { polyps, adminGated, room } = await fetchTree();
     if (room) showRoomBadge(modeBadge, roomLabel(room));
     hideAdminOnlyControls(adminGated);
     addPiecesAndRefresh(polyps);
@@ -279,13 +279,7 @@ resize();
 // ------------------------------------------------------------------
 // WebSocket: tree content updates (idempotent on polyp id)
 // ------------------------------------------------------------------
-function buildTreeWsUrl(): string {
-  if (config.apiBase) {
-    return config.apiBase.replace(/^http/, 'ws') + '/ws/tree' + roomQuery();
-  }
-  return defaultTreeWsUrl();
-}
-const socket = new TreeSocket(buildTreeWsUrl());
+const socket = new TreeSocket(defaultTreeWsUrl());
 socket.on((msg) => {
   if (msg.type === 'tree_hello') {
     // No-op; initial state was fetched via HTTP.
