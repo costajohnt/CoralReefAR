@@ -148,7 +148,7 @@ These are all educated guesses that need real-hardware feedback:
 | `BUTTON_SIZE_METERS` | `ui/wristPalette.ts` | `0.025` | Wrist-palette button edge length |
 | `wrist Y offset` | `questApp.updatePalettePose` | `+0.04` | Distance the palette floats above the wrist joint |
 | `HOTSPOT_RADIUS_METERS` | `ui/tipNodeHotspot.ts` | `0.015` | Visible tip-node hotspot sphere radius |
-| `questRateLimitMax` | `server/src/config.ts` | `20` | Polyps per hour from a quest device hash |
+| `questRateLimitMax` (`QUEST_RATE_LIMIT_MAX`) | `server/src/config.ts` | `0` | A separate limit for corals planted from a Quest. `0` uses the same limit as everyone else |
 
 ## URL flags
 

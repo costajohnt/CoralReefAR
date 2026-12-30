@@ -71,9 +71,8 @@ docker compose up -d
 docker compose logs -f server
 ```
 
-Compose pulls `ghcr.io/costajohnt/coralreefar:latest`. Pin to a
-specific version for reproducibility — edit `docker-compose.yml` and
-replace `:latest` with `:X.Y.Z` (no leading `v`). Released versions appear at
+`docker-compose.yml` names one released version. To move to another, change
+the tag to `:X.Y.Z` (no leading `v`). Released versions appear at
 <https://github.com/costajohnt/CoralReefAR/pkgs/container/coralreefar>.
 
 **Build from source (local dev or un-released changes):**
@@ -104,9 +103,9 @@ In **Cloudflare dashboard → Zero Trust → Networks → Tunnels**:
 3. Add a public hostname:
    - Subdomain: `reef`, domain: `example.com`.
    - Service: `http://server:8787` (the compose network name).
-4. If using Option B (nginx sidecar), add a second hostname or path
-   rule routing `/` → `http://web:80` and everything else →
-   `http://server:8787`. Cloudflare Tunnel path-based routing works
+4. If you serve the client from an nginx or Caddy sidecar (step 2), add a
+   second hostname or path rule routing `/` → `http://web:80` and everything
+   else → `http://server:8787`. Cloudflare Tunnel path-based routing works
    but WebSockets need `/ws` pinned to the server service.
 
 ## 5. NFC tags
@@ -126,6 +125,7 @@ Tips:
 - Use NTAG215 — larger memory than 213 and works fine in a pedestal
   without line-of-sight constraints.
 - Seal tags behind a thin non-metallic plate; metal kills the field.
+- Lock a tag only when the address is final. A locked tag can't be changed.
 
 ## 6. Pedestal marker + AR tracker
 
@@ -133,32 +133,59 @@ The tracking layer needs a printed image as the origin anchor. 8th
 Wall SLAM extends tracking beyond the marker, so visitors only need
 the marker to be in-frame briefly.
 
-Note: 8th Wall's hosted platform retired Feb 28, 2026. The client
-now loads the self-hosted `@8thwall/engine-binary@1.0.0` from
-jsDelivr — no appKey, no account, no phone-home. See `NEXT_STEPS.md`
-under "AR tracker" for the engine-EOL window and the operator
-runbook for compiling the pedestal image-target.
+The client loads `@8thwall/engine-binary@1.0.0` from the jsDelivr CDN, with
+its hash pinned, so phones need internet access. It needs no 8th Wall account.
+The engine is no longer developed; see [`NEXT_STEPS.md`](NEXT_STEPS.md#known-limitations).
 
 A placeholder marker lives at `assets/pedestal/marker.svg` — good
 enough for local smoke testing but not for production. See
 `assets/pedestal/README.md` for the characteristics a production
 marker needs and how to swap yours in.
 
-Commit the actual marker image to the repo (or a private asset bin)
-once chosen so reinstalls are reproducible.
+To print it, for example at `/tmp/marker.png`:
 
-## 7. Verify the flow
+```sh
+rsvg-convert -w 2048 -h 2048 assets/pedestal/marker.svg > /tmp/marker.png
+```
 
-- Tap an NFC tag with a phone. Safari or Chrome should open
-  `https://reef.example.com/`.
-- Tap **Start**, grant camera permission.
-- Aim at the pedestal marker. The status should flip to "Tap a spot…".
-- Place a test polyp. Open `/admin` in a second tab, paste the admin
-  token, delete it. The reef on the first tab should show the polyp
-  disappear in real time (WebSocket `polyp_removed`).
-- Let the stack run overnight. Check `docker compose logs --tail 50
-  server` the next morning — look for `snapshot` entries from the
-  daily snapshot worker.
+- **Size:** 180 mm square, with "scale to fit" off.
+- **Paper:** matte and heavy (120 gsm or more). Gloss reflects the lights into
+  the lens.
+- **Quality:** photo inkjet or laser. Banding from a draft print looks like
+  detail to the tracker.
+- **Mounting:** flat and rigid, on foamboard or the pedestal top. A curved
+  marker gives a wrong position.
+
+Commit the final marker image to the repo (or a private asset bin) so
+reinstalls are reproducible.
+
+## 7. Check it on real phones
+
+Use an iPhone with Safari and an Android phone with Chrome. Good diffuse light
+helps the tracker more than anything else.
+
+| # | Do this | Expect |
+|---|---|---|
+| 1 | Tap an NFC tag, or open `https://reef.example.com/` | The landing page with a Start button |
+| 2 | Tap **Start** and allow the camera | The camera view and "Looking for the reef…" |
+| 3 | Point at the marker from about 60 cm | Within a few seconds the reef appears on the marker and the controls slide up |
+| 4 | Walk around the pedestal, then look away and back | The reef stays on the marker without drifting |
+| 5 | Tap a free spot, choose a shape and a colour, tap **Grow** | The preview follows your choices, then the coral grows in |
+| 6 | Watch a second phone while you do that | The new coral appears there within a second |
+| 7 | Turn the phone's screen off for a minute while someone else plants, then come back | The missing coral appears |
+| 8 | Open `/admin`, paste the admin token, delete the coral, then restore it | It disappears from both phones and comes back |
+
+Let the stack run overnight and look for the daily `snapshot` entry with
+`docker compose logs --tail 50 server`.
+
+If something is off:
+
+| Problem | Likely cause |
+|---|---|
+| No camera prompt | The page isn't on `https` |
+| "Looking for the reef…" never ends | The marker is too dark, too far away, glossy or at a steep angle |
+| The reef drifts | The marker isn't flat, or the light is uneven |
+| Grow fails | `CORS_ORIGINS` doesn't match the page's address, or a limit was reached. The hint and the server log say which |
 
 ## Operations
 
@@ -177,9 +204,8 @@ logs until you rotate them — set `"log-opts": { "max-size": "10m" }`
 in `/etc/docker/daemon.json`.
 
 **Admin workflow.** Open `https://reef.example.com/admin`, paste the
-token, click delete on anything unwelcome. Deletions are soft — rows
-stay in the DB with `deleted=1` so you can audit after the fact. No
-"undo" UI yet; `UPDATE polyps SET deleted=0 WHERE id=?` un-deletes.
+token, click delete on anything unwelcome. Deletions are soft: the
+same page lists deleted corals, each with a Restore button.
 
 **Rate limits.** `docker-compose.yml` sets the same limits as `fly.toml`:
 1 coral per visitor per hour (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`),
@@ -193,8 +219,9 @@ run the server without compose, everything except the connection cap is off
 until you set it. The full list is in
 [docs/runbook.md](./docs/runbook.md#production-environment).
 
-**Upgrades.** `git pull && docker compose build server && docker
-compose up -d`. The DB schema migrations in
+**Upgrades.** Back up `./data/reef.db`, then `git pull && docker compose pull
+&& docker compose up -d`. Read the new version's section in `CHANGELOG.md`
+first: a release can add a required setting. The DB schema migrations in
 `packages/server/migrations/` run automatically on startup; don't edit
 applied migrations, add new ones.
 

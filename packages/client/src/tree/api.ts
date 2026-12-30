@@ -37,12 +37,21 @@ export function hideAdminOnlyControls(adminGated: boolean | undefined): void {
   }
 }
 
+/** A change to the tree. No answer in 30 s does not mean it was not made. */
+async function write(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(apiUrl(path), { ...init, signal: AbortSignal.timeout(30_000) });
+  } catch (err) {
+    if ((err as Error).name !== 'TimeoutError') throw err;
+    throw new Error('no answer from the server. Check the tree before you try again.');
+  }
+}
+
 export async function submitTreePolyp(input: TreePolypInput): Promise<PublicTreePolyp> {
-  const r = await fetch(apiUrl('/tree/polyp'), {
+  const r = await write('/tree/polyp', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
-    signal: AbortSignal.timeout(30_000),
   });
   await throwIfRoomError(r);
   if (!r.ok) {
@@ -53,7 +62,7 @@ export async function submitTreePolyp(input: TreePolypInput): Promise<PublicTree
 }
 
 export async function resetTree(): Promise<{ polyps: PublicTreePolyp[] }> {
-  const r = await fetch(apiUrl('/tree/reset'), { method: 'POST', signal: AbortSignal.timeout(30_000) });
+  const r = await write('/tree/reset', { method: 'POST' });
   await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');
@@ -63,7 +72,7 @@ export async function resetTree(): Promise<{ polyps: PublicTreePolyp[] }> {
 }
 
 export async function deleteTreePolyp(id: number): Promise<void> {
-  const r = await fetch(apiUrl(`/tree/polyp/${id}`), { method: 'DELETE', signal: AbortSignal.timeout(30_000) });
+  const r = await write(`/tree/polyp/${id}`, { method: 'DELETE' });
   await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');

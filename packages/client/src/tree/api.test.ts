@@ -74,6 +74,11 @@ describe('submitTreePolyp', () => {
     expect((err as Error).message).toMatch(/submitTreePolyp 400/);
   });
 
+  test('no answer in time does not claim that nothing was planted', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('signal timed out', 'TimeoutError'); }));
+    await expect(submitTreePolyp(validInput)).rejects.toThrowError(/no answer from the server\. Check the tree/);
+  });
+
   test('throws on 500 with status in message', async () => {
     mockFetch(500, 'server error');
     const err = await submitTreePolyp(validInput).catch((e: unknown) => e);
