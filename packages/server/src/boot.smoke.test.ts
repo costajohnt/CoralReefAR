@@ -83,48 +83,50 @@ test('smoke: /api/tree returns a seeded state (not empty) on fresh boot', async 
 });
 
 // Single-container deploys (fly.toml, docker-compose, the LXC image) serve the
-// built client through this server, so the global CSP applies to index.html.
+// built client through this server, so the global CSP applies to its pages.
 // The 8th Wall engine is a cross-origin <script>; if the CSP does not allow its
 // origin the browser drops it and AR silently falls back to the Noop provider.
-// Serve the real index.html from a CLIENT_DIST_DIR and check every external
+// Serve each real AR page from a CLIENT_DIST_DIR and check every external
 // script origin it references is permitted by script-src and connect-src.
-test('smoke: CSP on a served client bundle allows every external script origin', async () => {
-  const { mkdtempSync, copyFileSync, readFileSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join, resolve } = await import('node:path');
-  const indexHtml = resolve(process.cwd(), '../client/index.html');
-  const dist = mkdtempSync(join(tmpdir(), 'reef-dist-'));
-  copyFileSync(indexHtml, join(dist, 'index.html'));
-  const { app } = await makeServer({
-    dbPath: ':memory:',
-    adminToken: '',
-    corsOrigins: ['*'],
-    clientDistDir: dist,
-    logger: false,
-  });
-  after(async () => { await app.close(); rmSync(dist, { recursive: true, force: true }); });
+for (const page of ['index.html', 'treeAr.html']) {
+  test(`smoke: CSP on a served client bundle allows every external script origin in ${page}`, async () => {
+    const { mkdtempSync, copyFileSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join, resolve } = await import('node:path');
+    const html = resolve(process.cwd(), '../client', page);
+    const dist = mkdtempSync(join(tmpdir(), 'reef-dist-'));
+    copyFileSync(html, join(dist, page));
+    const { app } = await makeServer({
+      dbPath: ':memory:',
+      adminToken: '',
+      corsOrigins: ['*'],
+      clientDistDir: dist,
+      logger: false,
+    });
+    after(async () => { await app.close(); rmSync(dist, { recursive: true, force: true }); });
 
-  const res = await app.inject({ method: 'GET', url: '/' });
-  assert.equal(res.statusCode, 200);
-  const srcs = [...readFileSync(indexHtml, 'utf8').matchAll(/<script[^>]*\ssrc="(https?:\/\/[^"]+)"/g)]
-    .map((m) => m[1]!);
-  assert.ok(srcs.length > 0, 'index.html should load the AR engine from a CDN');
-  const csp = res.headers['content-security-policy'] as string;
-  const sources = (directive: string): string[] =>
-    (new RegExp(`${directive} ([^;]*)`).exec(csp)?.[1] ?? '').split(' ');
-  for (const src of srcs) {
-    for (const directive of ['script-src', 'connect-src']) {
-      const match = sources(directive).find((t) => t.startsWith('https://') && src.startsWith(t));
-      assert.ok(match, `${directive} must allow ${src}: ${csp}`);
-      // Pinned to a package path, never the whole CDN (any npm package would
-      // become a script gadget).
-      assert.ok(new URL(match!).pathname.length > 1, `${directive} must pin a path, got ${match}`);
+    const res = await app.inject({ method: 'GET', url: page === 'index.html' ? '/' : `/${page}` });
+    assert.equal(res.statusCode, 200);
+    const srcs = [...readFileSync(html, 'utf8').matchAll(/<script[^>]*\ssrc="(https?:\/\/[^"]+)"/g)]
+      .map((m) => m[1]!);
+    assert.ok(srcs.length > 0, `${page} should load the AR engine from a CDN`);
+    const csp = res.headers['content-security-policy'] as string;
+    const sources = (directive: string): string[] =>
+      (new RegExp(`${directive} ([^;]*)`).exec(csp)?.[1] ?? '').split(' ');
+    for (const src of srcs) {
+      for (const directive of ['script-src', 'connect-src']) {
+        const match = sources(directive).find((t) => t.startsWith('https://') && src.startsWith(t));
+        assert.ok(match, `${directive} must allow ${src}: ${csp}`);
+        // Pinned to a package path, never the whole CDN (any npm package would
+        // become a script gadget).
+        assert.ok(new URL(match!).pathname.length > 1, `${directive} must pin a path, got ${match}`);
+      }
     }
-  }
-  // The engine compiles wasm and runs its SLAM chunks in blob: workers.
-  assert.match(csp, /script-src[^;]*'wasm-unsafe-eval'/);
-  assert.match(csp, /worker-src[^;]*blob:/);
-});
+    // The engine compiles wasm and runs its SLAM chunks in blob: workers.
+    assert.match(csp, /script-src[^;]*'wasm-unsafe-eval'/);
+    assert.match(csp, /worker-src[^;]*blob:/);
+  });
+}
 
 // Snapshot and tree reads used to sit outside the per-route limiters; the
 // limiter is now one app-level hook on every GET under /api/.

@@ -221,9 +221,8 @@ The Fly app is provisioned but blocked on billing:
   boots. Decided to defer — Beelink/Proxmox is simpler for testing.
 
 `.github/workflows/fly-deploy.yml` is gated to `workflow_dispatch` only
-while paused, so main-pushes don't paint the repo red on every merge.
-To resume auto-deploy after billing is resolved, add back the
-`push: branches: [main]` trigger. Nothing else to clean up.
+and takes the released version to deploy. After billing is resolved, run
+it with that version. Nothing else to clean up.
 
 ## AR tracker
 
@@ -663,29 +662,21 @@ connection (most of it engine-binary download on first use).
 **Context.** The Fly.io workflow was provisioned but never boots
 because Fly trial orgs require a credit card before any VM runs.
 You decided Beelink was simpler for testing, and
-`.github/workflows/fly-deploy.yml` is currently gated to
-`workflow_dispatch` only so main pushes don't fail red every merge.
+`.github/workflows/fly-deploy.yml` runs only when started by hand.
 
 **Why you might care later.** If the Beelink ever goes down (power
 outage, ISP, hardware failure), Fly is your hot standby. It's
-region-redundant, TLS-terminated, and the deploy workflow will push
-`:latest` automatically once re-enabled.
+region-redundant, TLS-terminated, and the deploy workflow puts any
+released version on it.
 
 **Exactly how to resume:**
 
 1. Add a credit card at
    <https://fly.io/dashboard/john-costa-307/billing>.
-2. Edit `.github/workflows/fly-deploy.yml` and restore the
-   `push: branches: [main]` trigger that was removed in PR #31:
-   ```yaml
-   on:
-     push:
-       branches: [main]
-     workflow_dispatch:
-   ```
-3. Push. Next merge to main will trigger `flyctl deploy` against
-   the existing `coralreefar` app.
-4. Point DNS at Fly (or not — keep Beelink as primary and Fly as
+2. Run the `Fly deploy` workflow (Actions → Fly deploy → Run workflow)
+   with the released version, for example `0.7.0`. It runs
+   `flyctl deploy` against the existing `coralreefar` app.
+3. Point DNS at Fly (or not — keep Beelink as primary and Fly as
    disaster recovery).
 
 Until then, the infra sits dormant. No cost while not running.
