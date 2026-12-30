@@ -8,7 +8,7 @@ import {
   type Mesh,
   type Object3D,
 } from 'three';
-import { PRESENCE_INTERVAL_MS, type ServerMessage, type Species } from '@reef/shared';
+import { PRESENCE_INTERVAL_MS, type ServerMessage, type SimDelta, type Species } from '@reef/shared';
 import { generatePolyp } from '@reef/generator';
 import { polypMesh } from '../scene/meshAdapter.js';
 import { Reef } from '../scene/reef.js';
@@ -61,6 +61,13 @@ export interface QuestAppUi {
   button: HTMLButtonElement;
   status: HTMLDivElement;
 }
+
+/**
+ * Corals built per XR frame during the initial load. One branching coral is a
+ * few thousand vertices of generated geometry, so a whole reef in one go
+ * would freeze the headset's view (#237). Not yet measured on a headset.
+ */
+const LOAD_BATCH = 2;
 
 /**
  * QuestApp owns the WebXR session lifecycle and a coarse state machine,
@@ -397,18 +404,43 @@ export class QuestApp {
     // user something instead of leaving them on a permanent "Loading…".
     const state = await fetchReef();
     if (!this.isCurrent(session)) return;
-    for (const polyp of state.polyps) {
-      reef.addPolyp(polyp);
-      this.hotspots.addPolyp(polyp);
-    }
-    for (const delta of state.sim) reef.applySim(delta);
     this.eco.apply(state.ecosystem, { immediate: true });
-    this.installAmbientEffectsOnNewMeshes();
 
+    // Connect before building the corals, so nothing broadcast during the
+    // build is missed. Messages that change the reef wait until the snapshot
+    // is complete and then apply in arrival order: a coral removed before its
+    // batch came up must not come back.
+    let held: ServerMessage[] | null = [];
     const url = defaultWsUrl();
     this.socket = new ReefSocket(url);
-    this.socket.on((msg: ServerMessage) => this.handleServerMessage(msg));
+    this.socket.on((msg: ServerMessage) => {
+      if (held && msg.type !== 'hello' && msg.type !== 'presence') held.push(msg);
+      else this.handleServerMessage(msg);
+    });
     this.socket.connect();
+
+    const simByPolyp = new Map<number, SimDelta[]>();
+    for (const delta of state.sim) {
+      const deltas = simByPolyp.get(delta.polypId);
+      if (deltas) deltas.push(delta);
+      else simByPolyp.set(delta.polypId, [delta]);
+    }
+    for (let i = 0; i < state.polyps.length; i += LOAD_BATCH) {
+      if (i > 0) {
+        await this.nextFrame();
+        if (!this.isCurrent(session)) return;
+      }
+      for (const polyp of state.polyps.slice(i, i + LOAD_BATCH)) {
+        reef.addPolyp(polyp);
+        this.hotspots.addPolyp(polyp, reef.tips(polyp.id));
+        for (const delta of simByPolyp.get(polyp.id) ?? []) reef.applySim(delta);
+      }
+      this.installAmbientEffectsOnNewMeshes();
+    }
+
+    const live = held;
+    held = null;
+    for (const msg of live) this.handleServerMessage(msg);
   }
 
   private handleServerMessage(msg: ServerMessage): void {
@@ -420,7 +452,7 @@ export class QuestApp {
     }
     applyServerMessage(this.reef, msg);
     if (msg.type === 'polyp_added') {
-      this.hotspots.addPolyp(msg.polyp);
+      this.hotspots.addPolyp(msg.polyp, this.reef.tips(msg.polyp.id));
       this.installAmbientEffectsOnNewMeshes();
     } else if (msg.type === 'polyp_removed') {
       this.hotspots.removePolyp(msg.id);

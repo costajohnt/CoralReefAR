@@ -379,7 +379,7 @@ describe('QuestApp initial load (#237)', () => {
     expect(app.state).toBe('loading');
     const counts = await finishLoading(app);
     expect(counts.at(-1)).toBe(20);
-    counts.forEach((n, i) => expect(n - (counts[i - 1] ?? 0)).toBeLessThanOrEqual(4));
+    counts.forEach((n, i) => expect(n - (counts[i - 1] ?? 0)).toBeLessThanOrEqual(2));
   });
 
   it('applies live messages that arrive mid-load after the snapshot, in order', async () => {
