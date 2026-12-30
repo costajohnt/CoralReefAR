@@ -12,6 +12,7 @@ import { makeServer } from './index.js';
 import { Presence, type PresenceSocket } from './presence.js';
 import { MAIN_ROOM_ID } from './rooms.js';
 import { SimWorker, SnapshotWorker } from './sim.js';
+import { until } from './testHelpers.js';
 
 // Multi-reef rooms (#113), driven through the real server.
 
@@ -340,11 +341,8 @@ describe('room WebSocket channels', () => {
     let closed: number | undefined;
     ws.on('message', (d) => frames.push(JSON.parse(d.toString()) as Record<string, unknown>));
     ws.on('close', (code) => { closed = code; });
-    const until = async (ok: () => boolean) => {
-      for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
-      assert.ok(ok(), `timed out; frames: ${JSON.stringify(frames)}`);
-    };
-    return { ws, frames, until, closedWith: () => closed };
+    const waitFor = (ok: () => boolean) => until(ok, () => `frames: ${JSON.stringify(frames)}`);
+    return { ws, frames, until: waitFor, closedWith: () => closed };
   }
 
   test('hello names the room, broadcasts stay in it, and an unknown room is closed', async () => {

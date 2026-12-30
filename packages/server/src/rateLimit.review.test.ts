@@ -72,9 +72,10 @@ test('review-3: tree writes are not keyed on UA|IP (venue collision, audit H3)',
     const ua = { 'user-agent': 'same-iphone-same-wifi' };
     const piece = { variant: 'starburst', seed: 1, colorKey: 'neon-cyan', parentId: null, attachIndex: 0 };
     const a = await app.inject({ method: 'POST', url: '/api/tree/polyp', headers: { ...ua, ...owner('a') }, payload: piece });
-    const b = await app.inject({ method: 'POST', url: '/api/tree/polyp', headers: { ...ua, ...owner('b') }, payload: { ...piece, seed: 2 } });
-    await app.close();
     assert.equal(a.statusCode, 200);
+    const child = { ...piece, seed: 2, parentId: (a.json() as { id: number }).id };
+    const b = await app.inject({ method: 'POST', url: '/api/tree/polyp', headers: { ...ua, ...owner('b') }, payload: child });
+    await app.close();
     assert.equal(b.statusCode, 200, `second visitor on the same wifi/phone model was blocked: ${b.body}`);
   }));
 

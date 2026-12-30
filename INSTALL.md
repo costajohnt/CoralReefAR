@@ -32,12 +32,14 @@ CORS_ORIGINS=https://reef.example.com
 
 The `ADMIN_TOKEN` gates the admin moderation routes: `DELETE
 /api/admin/polyp/:id`, `GET /api/admin/deleted` (the soft-deleted list),
-and `POST /api/admin/polyp/:id/restore`. When `ADMIN_TOKEN` is set it
-also gates the destructive tree routes (`POST /api/tree/reset`,
-`DELETE /api/tree/polyp/:id`); with no token set those stay open so the
-in-app Clear/Undo buttons work.
-Pick something you can paste into the admin UI once when moderating and
-forget. `CLOUDFLARE_TUNNEL_TOKEN` comes from the Cloudflare Zero Trust
+and `POST /api/admin/polyp/:id/restore`. It also gates the destructive
+tree routes (`POST /api/tree/reset`, `DELETE /api/tree/polyp/:id`). In
+production, which is what compose runs, the server refuses to start if the
+token is empty, still the `.env.example` placeholder, or shorter than 32
+characters. (Outside production an empty token is allowed and leaves the
+tree routes open, so the in-app Clear/Undo buttons work.)
+
+`CLOUDFLARE_TUNNEL_TOKEN` comes from the Cloudflare Zero Trust
 dashboard (see step 4).
 
 ## 2. Client hosting
@@ -81,9 +83,9 @@ docker compose up -d --build
 docker compose logs -f server
 ```
 
-You should see `reef server listening` within a few seconds. A loud
-`ADMIN_TOKEN is not set` warning means step 1 wasn't applied —
-fix before going public.
+You should see `reef server listening` within a few seconds. If the
+container restarts with an `ADMIN_TOKEN must be` error instead, step 1
+wasn't applied.
 
 Sanity check:
 
@@ -179,10 +181,17 @@ token, click delete on anything unwelcome. Deletions are soft — rows
 stay in the DB with `deleted=1` so you can audit after the fact. No
 "undo" UI yet; `UPDATE polyps SET deleted=0 WHERE id=?` un-deletes.
 
-**Rate limits.** Defaults: 1 polyp per device per hour, 60 reads per IP
-per minute. Override via env: `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`.
-Rate-limit salt rolls on the same window, so limits hold across
-midnight.
+**Rate limits.** `docker-compose.yml` sets the same limits as `fly.toml`:
+1 coral per visitor per hour (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_MS`),
+50 plants per IP address per hour as a backstop and the only limit on tree
+pieces (`RATE_LIMIT_IP_MAX`), 300 reads per IP address per minute
+(`READ_RATE_LIMIT_PER_MIN`), and 50 live connections per IP address
+(`WS_MAX_CLIENTS_PER_IP`). Visitors on venue wifi usually share one
+address, so raise the per-address ones for a busy venue. Override any of
+them in `.env`, then `docker compose up -d`; `0` turns a limit off. If you
+run the server without compose, everything except the connection cap is off
+until you set it. The full list is in
+[docs/runbook.md](./docs/runbook.md#production-environment).
 
 **Upgrades.** `git pull && docker compose build server && docker
 compose up -d`. The DB schema migrations in
@@ -193,8 +202,8 @@ applied migrations, add new ones.
 
 | Symptom | Likely cause |
 |---|---|
-| All requests return 401 to `/api/admin/polyp/:id` | `ADMIN_TOKEN` env var is empty — check the startup warning |
+| All requests return 401 to `/api/admin/polyp/:id` | The pasted token doesn't match `ADMIN_TOKEN` in `.env`, or the container wasn't recreated after changing it (`docker compose up -d`) |
 | WebSocket connects then disconnects every ~60 s | Cloudflare idle timeout; heartbeat is enabled server-side but verify `ws` upgrade headers pass through any proxy |
 | `polyp_added` arrives on some tabs but not others | Hub evicted the stale client; check `docker compose logs server` for `hub broadcast failed` lines |
 | Client shows "Looking for the reef…" and never advances | Pedestal marker is out of frame, too dim, or at a glancing angle. Good light is non-optional. |
-| Container restarts repeatedly | `ADMIN_TOKEN` or `CORS_ORIGINS` missing in `.env` and compose fails the `:?` check; set them and `docker compose up -d`. (`CORS_ORIGINS` is also enforced at server startup under `NODE_ENV=production` — it must be an explicit origin, not `*`.) |
+| Container restarts repeatedly | The server refused its configuration; `docker compose logs server` names the variable. Usually `ADMIN_TOKEN` is the placeholder or under 32 characters, or `CORS_ORIGINS` is `*` (it must be explicit origins). If either is missing from `.env`, compose itself stops with an error. |

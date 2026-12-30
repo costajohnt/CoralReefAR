@@ -3,6 +3,7 @@ import {
   OWNER_HEADER, PolypInputSchema, UNDO_WINDOW_MS, isOwnerToken,
   type Polyp, type ReefState,
 } from '@reef/shared';
+import { clientIp } from '../clientAddress.js';
 import { config } from '../config.js';
 import type { ReefDb } from '../db.js';
 import { toPublicPolyp } from '../db.js';
@@ -86,7 +87,7 @@ export function registerReefRoutes(app: FastifyInstance, allRooms: ReefDb, hub: 
     // authorization. All checks + the delete are one transaction (db.undoPolyp).
     r.post('/reef/polyp/:id/undo', async (req, reply) => {
       if (undoLimit) {
-        const check = undoLimit(req.ip || 'unknown');
+        const check = undoLimit(clientIp(req));
         if (!check.ok) {
           counters.inc('rate_limited');
           reply.header('Retry-After', Math.ceil(check.retryAfterMs / 1000));
@@ -142,7 +143,7 @@ export function registerReefRoutes(app: FastifyInstance, allRooms: ReefDb, hub: 
       }
 
       const ua = String(req.headers['user-agent'] ?? 'unknown');
-      const ip = req.ip || 'unknown';
+      const ip = clientIp(req);
       const dh = deviceHash(ua, ip, config.rateLimitWindowMs);
 
       const windowStart = Date.now() - config.rateLimitWindowMs;

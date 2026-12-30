@@ -163,6 +163,7 @@ docker run -d --name reef-server --restart unless-stopped \
   -v /opt/coralreefar/data:/data \
   -e NODE_ENV=production -e PORT=8787 -e DB_PATH=/data/reef.db \
   -e ADMIN_TOKEN=\$ADMIN_TOKEN \
+  -e CORS_ORIGINS=https://reef.home.local -e TRUST_PROXY_HOPS=1 \
   ghcr.io/costajohnt/coralreefar:latest
 sleep 3
 docker ps --filter name=reef-server
@@ -178,7 +179,9 @@ curl -sk https://reef.home.local/healthz    # expect {"ok":true,...}
 If the container crash-loops (`docker ps` shows `Restarting`), pull
 logs and diagnose. Most likely culprits: a dep bump that broke the
 Fastify plugin load order (the boot smoke test in CI should catch
-these now, but it's possible to regress), or a missing env var.
+these now, but it's possible to regress), or a missing env var. In
+production the server refuses to start with an `ADMIN_TOKEN` under 32
+characters or a missing `CORS_ORIGINS`; the log names the variable.
 
 **Get into the container for debugging:**
 

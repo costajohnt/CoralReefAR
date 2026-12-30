@@ -7,8 +7,11 @@ class FakeSocket implements PresenceSocket {
   readyState = 1;
   sent: Array<{ type: string; visitors: Array<{ id: string; p: number[] }> }> = [];
   closed: number | null = null;
+  terminated = false;
+  bufferedAmount = 0;
   send(data: string): void { this.sent.push(JSON.parse(data)); }
   close(code?: number): void { this.closed = code ?? 0; this.readyState = 3; }
+  terminate(): void { this.terminated = true; this.readyState = 3; }
   last() { return this.sent.at(-1); }
 }
 
@@ -124,4 +127,30 @@ test('presence: stale poses stop being broadcast; disconnect removes the visitor
   const before = a.sent.length;
   presence.tick();
   assert.equal(a.sent.length, before);
+});
+
+test('presence: a slow reader misses frames until its queue drains', () => {
+  const { presence, pose } = setup();
+  const a = new FakeSocket(), slow = new FakeSocket();
+  presence.handleFrame(a, pose(1));
+  presence.handleFrame(slow, pose(2));
+  slow.bufferedAmount = 100_000;
+  presence.tick();
+  assert.equal(slow.sent.length, 0);
+  assert.equal(slow.terminated, false);
+  assert.equal(a.last()!.visitors.length, 1, 'others still see the slow client');
+  slow.bufferedAmount = 0;
+  presence.tick();
+  assert.equal(slow.sent.length, 1);
+});
+
+test('presence: a reader far behind, or whose send throws, is disconnected and forgotten', () => {
+  const { presence, pose } = setup();
+  const a = new FakeSocket(), stalled = new FakeSocket(), broken = new FakeSocket();
+  [a, stalled, broken].forEach((s, i) => presence.handleFrame(s, pose(i)));
+  stalled.bufferedAmount = 10_000_000;
+  broken.send = () => { throw new Error('boom'); };
+  presence.tick();
+  assert.deepEqual([a, stalled, broken].map((s) => s.terminated), [false, true, true]);
+  assert.equal(presence.size(), 1);
 });

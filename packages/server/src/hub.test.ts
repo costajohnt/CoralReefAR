@@ -8,10 +8,12 @@ interface FakeWebSocket {
   on(event: 'close' | 'pong', cb: () => void): void;
   ping(): void;
   terminate(): void;
-  close(): void;
+  close(code?: number): void;
   sent: string[];
   pings: number;
   terminated: boolean;
+  /** Bytes queued for a client that is not reading. */
+  bufferedAmount: number;
   // Callers drive these to simulate a pong response or graceful close.
   replyPong(): void;
   closeCb?: () => void;
@@ -24,6 +26,7 @@ function fakeSocket(readyState = 1): FakeWebSocket {
     sent: [],
     pings: 0,
     terminated: false,
+    bufferedAmount: 0,
     send(data) { this.sent.push(data); },
     on(event, cb) {
       if (event === 'close') this.closeCb = cb;
@@ -74,6 +77,26 @@ test('hub: a freed slot can be reused after a client disconnects', () => {
   assert.equal(hub.size(), 0);
   assert.equal(hub.add(b), true);
   assert.equal(hub.size(), 1);
+});
+
+test('hub: caps sockets per client across rooms, and a disconnect frees the slot (#233)', () => {
+  const hub = new Hub(0, 0, 2);
+  const first = fakeSocket();
+  assert.equal(hub.add(first, 1, 'a'), true);
+  assert.equal(hub.add(fakeSocket(), 2, 'a'), true);
+  const third = fakeSocket();
+  let code: number | undefined;
+  third.close = (c?: number) => { code = c; };
+  assert.equal(hub.add(third, 3, 'a'), false);
+  assert.equal(code, 1013);
+  assert.equal(hub.add(fakeSocket(), 1, 'b'), true, 'other clients are unaffected');
+  first.close();
+  assert.equal(hub.add(fakeSocket(), 1, 'a'), true);
+});
+
+test('hub: a per-client cap of 0 is off', () => {
+  const hub = new Hub(0, 0, 0);
+  for (let i = 0; i < 60; i++) assert.equal(hub.add(fakeSocket(), 1, 'a'), true);
 });
 
 test('hub: default (no cap) admits many clients', () => {
@@ -149,6 +172,25 @@ test('hub: a send failure on one client does not abort broadcast to others and e
 
   assert.equal(healthy.sent.length, 1, 'healthy client still receives');
   assert.equal(hub.size(), 1, 'throwing client was evicted');
+  assert.equal(throwing.terminated, true, 'and its socket was closed, not only forgotten');
+});
+
+test('hub: a client that stops reading is disconnected, never silently skipped', () => {
+  const hub = new Hub();
+  const stalled = fakeSocket();
+  const slow = fakeSocket();
+  hub.add(stalled);
+  hub.add(slow);
+  stalled.bufferedAmount = 10_000_000;
+  slow.bufferedAmount = 20_000; // a phone on bad wifi still gets its updates
+
+  hub.broadcast({ type: 'polyp_removed', id: 1 }, 1);
+
+  assert.equal(stalled.terminated, true, 'dropped so it reconnects and refetches');
+  assert.equal(stalled.sent.length, 0);
+  assert.equal(slow.terminated, false);
+  assert.equal(slow.sent.length, 1);
+  assert.equal(hub.size(), 1);
 });
 
 test('hub: heartbeat pings live clients and terminates silent ones', () => {
