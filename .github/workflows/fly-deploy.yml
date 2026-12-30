@@ -1,10 +1,15 @@
 name: Fly deploy
 
-# Manual-only while Fly is paused (trial org needs a credit card; see
-# NEXT_STEPS.md). Restore `push: branches: [main]` below once billing is
-# resolved and you want main pushes to auto-deploy.
+# Manual only, and always one exact released version, never `latest`: what runs
+# in production should change only when someone picks a version. Fly is paused
+# until the org has a credit card (see NEXT_STEPS.md).
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: Released version to deploy, for example 0.7.0
+        required: true
+        type: string
 
 concurrency:
   group: fly-${{ github.ref }}
@@ -18,12 +23,22 @@ jobs:
     name: Deploy to Fly.io
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Gated: only runs when the operator has wired FLY_API_TOKEN. Without it
-    # the job no-ops so main commits don't turn the repo red for unrelated
-    # contributors.
     if: ${{ github.repository_owner == 'costajohnt' }}
 
     steps:
+      - name: Resolve the image
+        id: image
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Image tags have no leading "v" (git tag v0.7.0 publishes 0.7.0).
+          version="${VERSION#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::version must be a full released version such as 0.7.0"
+            exit 1
+          fi
+          echo "ref=ghcr.io/costajohnt/coralreefar:$version" >> "$GITHUB_OUTPUT"
+
       - name: Check out repository
         uses: actions/checkout@v7
 
@@ -33,9 +48,11 @@ jobs:
       - name: Deploy
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          IMAGE: ${{ steps.image.outputs.ref }}
         run: |
           if [ -z "${FLY_API_TOKEN}" ]; then
-            echo "Skipping: FLY_API_TOKEN not set. See fly.toml for setup."
-            exit 0
+            echo "::error::FLY_API_TOKEN is not set, so nothing was deployed. See fly.toml for setup."
+            exit 1
           fi
-          flyctl deploy --remote-only --image ghcr.io/costajohnt/coralreefar:latest
+          flyctl deploy --remote-only --image "$IMAGE"
+          echo "Deployed \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"

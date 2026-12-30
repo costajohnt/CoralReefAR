@@ -12,7 +12,7 @@
 #      docs/runbook.md "Backups". Without it the app runs with no backups.)
 #   8. In GitHub: repo settings → secrets → add FLY_API_TOKEN
 #      (value from `fly tokens create deploy`)
-#   9. Push to main — .github/workflows/fly-deploy.yml does the rest.
+#   9. Run the "Fly deploy" workflow in GitHub Actions with the version to deploy.
 
 app = "coralreefar"
 primary_region = "iad"
