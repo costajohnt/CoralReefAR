@@ -192,6 +192,8 @@ export class EightWallProvider implements TrackingProvider {
   async start(): Promise<void> {
     const canvas = this.canvas;
     if (!canvas) throw new Error('not initialized');
+    // run() would neither open a camera nor report a failure.
+    if (!EightWallProvider.isSupported()) throw new Error('8th Wall cannot run on this device');
     // Resolve once the camera is live, so a denied permission reaches the app.
     await new Promise<void>((resolve, reject) => {
       this.onCamera = (error) => {

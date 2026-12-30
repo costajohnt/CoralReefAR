@@ -114,6 +114,13 @@ describe('EightWallProvider with the engine running (#219)', () => {
     await expect(provider.start()).rejects.toThrow('camera unavailable');
   });
 
+  test('start rejects instead of hanging where the engine refuses to run', async () => {
+    const { fake, provider } = await started();
+    fake.xr8.XrDevice.isDeviceBrowserCompatible.mockReturnValue(false);
+    await expect(provider.start()).rejects.toThrow('cannot run');
+    expect(fake.xr8.run).not.toHaveBeenCalled();
+  });
+
   test('destroy removes our modules, so a restart does not add them twice', async () => {
     const { fake, provider } = await started();
     await provider.destroy();
