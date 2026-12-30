@@ -12,6 +12,7 @@ import { PRESENCE_INTERVAL_MS, type ServerMessage, type Species } from '@reef/sh
 import { generatePolyp } from '@reef/generator';
 import { polypMesh } from '../scene/meshAdapter.js';
 import { Reef } from '../scene/reef.js';
+import { installLights } from '../scene/lighting.js';
 import { disposeTree } from '../scene/dispose.js';
 import { installSway } from '../scene/currentSway.js';
 import { EcosystemView } from '../sim/ecosystemView.js';
@@ -137,6 +138,9 @@ export class QuestApp {
   private transientErrorTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly ui: QuestAppUi) {
+    // On the scene, not the anchor: the light must not turn with the reef, and
+    // it stays in place across sessions and reef moves.
+    installLights(this.scene);
     this.palette.onShapeSelect((s) => { this.selectedSpecies = s; });
     this.palette.onColorSelect((c) => { this.selectedColorKey = c; });
     this.palette.onMoveReef(() => this.moveReef());
