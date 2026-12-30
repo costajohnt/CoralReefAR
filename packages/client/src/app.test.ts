@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Matrix4, type Scene } from 'three';
+import { Matrix4, Quaternion, Vector3, type PerspectiveCamera, type Scene } from 'three';
 import indexHtml from '../index.html?raw';
 
 /** Stands in for WebGLRenderer, which needs a real GL context. */
@@ -9,6 +9,9 @@ const renderer = vi.hoisted(() => ({
   setClearColor: vi.fn(),
   setSize: vi.fn(),
   render: vi.fn(),
+  autoClear: true,
+  resetState: vi.fn(() => { renderer.calls.push('reset'); }),
+  clearDepth: vi.fn(() => { renderer.calls.push('clear depth'); }),
   setAnimationLoop: vi.fn((cb: unknown) => { renderer.calls.push(cb ? 'loop on' : 'loop off'); }),
   xr: {
     enabled: false,
@@ -31,6 +34,7 @@ vi.mock('./tracking/index.js', async (original) => ({
 vi.mock('./net/api.js', async (original) => ({
   ...await original<typeof import('./net/api.js')>(),
   fetchReef: vi.fn(() => new Promise(() => undefined)),
+  submitPolyp: vi.fn(),
 }));
 vi.mock('./net/ws.js', () => ({
   defaultWsUrl: () => 'ws://test',
@@ -38,8 +42,9 @@ vi.mock('./net/ws.js', () => ({
 }));
 
 import { App } from './app.js';
-import { fetchReef } from './net/api.js';
+import { fetchReef, submitPolyp } from './net/api.js';
 import { Placement } from './placement.js';
+import { installFakeXr8, markerAt, removeFakeXr8 } from './tracking/fakeXr8.js';
 
 function fakeTracker() {
   const session = new EventTarget();
@@ -170,5 +175,110 @@ describe('App on the WebXR path (#116)', () => {
     renderer.xr.isPresenting = true;
     window.dispatchEvent(new Event('resize'));
     expect(renderer.setSize).not.toHaveBeenCalled();
+  });
+});
+
+describe('planting (#227)', () => {
+  const spot = {
+    position: new Vector3(0.1, 0, 0.1), normal: new Vector3(0, 1, 0),
+    orientation: new Quaternion(), scale: 1,
+  };
+  const grow = (): HTMLButtonElement => el<HTMLButtonElement>('growBtn');
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    document.body.innerHTML = /<body>([\s\S]*)<script/.exec(indexHtml)![1]!;
+    vi.spyOn(Placement.prototype, 'handleTap').mockReturnValue(spot);
+    vi.spyOn(Placement.prototype, 'getLast').mockReturnValue(spot);
+    vi.mocked(submitPolyp).mockReset();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function readyToGrow() {
+    const tracker = await startApp();
+    tracker.place();
+    vi.advanceTimersByTime(600);
+    tap('touchend');
+    expect(grow().disabled).toBe(false);
+  }
+  const saved = {
+    id: 7, species: 'fan', seed: 1, colorKey: 'coral-pink', position: [0.1, 0, 0.1],
+    orientation: [0, 0, 0, 1], scale: 1, createdAt: 1,
+  } as unknown as Awaited<ReturnType<typeof submitPolyp>>;
+
+  test('a tap while Grow is in flight does not re-enable Grow', async () => {
+    let finish!: (p: typeof saved) => void;
+    vi.mocked(submitPolyp).mockReturnValue(new Promise((r) => { finish = r; }));
+    await readyToGrow();
+    grow().click();
+    tap('touchend');
+    expect(grow().disabled).toBe(true);
+    grow().click();
+    expect(submitPolyp).toHaveBeenCalledTimes(1);
+    finish(saved);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grow().disabled).toBe(true);
+  });
+
+  test('the server decides how soon the next polyp may be planted', async () => {
+    vi.mocked(submitPolyp).mockResolvedValue(saved);
+    await readyToGrow();
+    grow().click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grow().disabled).toBe(true);
+    tap('touchend');
+    expect(grow().disabled).toBe(false);
+  });
+});
+
+describe('App on the marker path (#219)', () => {
+  beforeEach(() => {
+    document.body.innerHTML = /<body>([\s\S]*)<script/.exec(indexHtml)![1]!;
+    renderer.calls.length = 0;
+    renderer.render.mockClear();
+    tracking.startWebXRIfRequested.mockResolvedValue(null);
+  });
+  afterEach(() => {
+    removeFakeXr8();
+    vi.restoreAllMocks();
+  });
+
+  test('the engine drives the loop, moves the camera and keeps its feed', async () => {
+    const getUserMedia = vi.fn();
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+    const fake = installFakeXr8();
+    const raf = vi.spyOn(globalThis, 'requestAnimationFrame');
+    await new App({
+      canvas: el<HTMLCanvasElement>('gl'), video: el<HTMLVideoElement>('cam'),
+      pickerRoot: el('picker'), statusEl: el('status'),
+    }).start();
+
+    // The engine opens the camera; a second stream would stop the first on iOS.
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(el('status').textContent).toMatch(/Looking for the reef/);
+    expect(raf).not.toHaveBeenCalled();
+
+    const projection = new Matrix4().makePerspective(-1, 1, 1, -1, 1, 10).elements;
+    fake.bridge().onUpdate({ processCpuResult: { reality: {
+      position: { x: 0, y: 2, z: 0.5 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, intrinsics: projection,
+    } } });
+    fake.bridge().onRender();
+
+    expect(renderer.autoClear).toBe(false);
+    expect(renderer.calls).toEqual(['reset', 'clear depth']);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    const camera = renderer.render.mock.lastCall![1] as PerspectiveCamera;
+    expect(camera.position.toArray()).toEqual([0, 2, 0.5]);
+    window.dispatchEvent(new Event('resize'));
+    expect(camera.projectionMatrix.elements).toEqual(projection);
+
+    fake.emit('reality.imagefound', markerAt(0, 0, 0));
+    expect(el('status').textContent).toMatch(/Tap a spot/);
+    expect(el('picker').classList.contains('hidden')).toBe(false);
+    fake.emit('reality.imagelost', { name: 'pedestal' });
+    expect(el('status').textContent).toMatch(/Looking for the reef/);
   });
 });
