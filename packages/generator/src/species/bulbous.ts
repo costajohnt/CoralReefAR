@@ -68,7 +68,7 @@ export function generateBulbous(rng: RNG, baseColor: Rgb): GeneratedPolyp {
     for (let x = 0; x < widthSegments; x++) {
       const a = y * (widthSegments + 1) + x;
       const b = a + widthSegments + 1;
-      indices.push(a, b, a + 1, b, b + 1, a + 1);
+      indices.push(a, a + 1, b, b, a + 1, b + 1);
     }
   }
 

@@ -75,18 +75,15 @@ for (const species of SPECIES) {
 // fixed in #99: the fan back face was lit as if it faced front, and tube side
 // normals ignored the cylinder's tilt.
 
-test('orientation: fan back faces carry the negated (-Z) normal of the front faces', () => {
+test('orientation: each fan ribbon has a back copy with the negated normal', () => {
   const { mesh } = generatePolyp({ species: 'fan', seed: FIXED_SEED, colorKey: FIXED_COLOR });
-  let front = 0;
-  let back = 0;
-  for (let v = 0; v < mesh.normals.length / 3; v++) {
-    const nz = mesh.normals[v * 3 + 2]!;
-    if (nz > 0.5) front++;
-    else if (nz < -0.5) back++;
+  const n = mesh.normals;
+  // addQuad emits 4 front vertices, then the same 4 positions for the back.
+  for (let v = 0; v < n.length / 3; v += 8) {
+    for (let k = 0; k < 12; k++) {
+      assert.equal(n[v * 3 + 12 + k]! + n[v * 3 + k]!, 0, `ribbon at vertex ${v}`);
+    }
   }
-  assert.ok(front > 0, 'expected +Z front-face normals');
-  // Every front quad has a matching reversed-winding back quad with -Z normals.
-  assert.equal(back, front, 'each front face must have a matching -Z back face');
 });
 
 test('orientation: tilted tube side normals account for the tilt (non-zero Y)', () => {
