@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { PerspectiveCamera, Vector2, Vector3 } from 'three';
+import { PerspectiveCamera, Vector2 } from 'three';
 import type { PublicTreePolyp, TreeServerMessage } from '@reef/shared';
 import treeHtml from '../../tree.html?raw';
 import { TreeSession } from './session.js';
@@ -45,17 +45,22 @@ beforeEach(async () => {
 afterEach(() => {
   session.stop();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 /** Aim straight at a free attach point of piece `parentId` and click it. */
 function clickDot(parentId: number): number {
   const slot = session.reef.getAvailableAttachPoints().find((p) => p.parentId === parentId)!;
   const camera = new PerspectiveCamera(50, 1, 0.0001, 20);
-  camera.position.copy(slot.worldPos).add(new Vector3(0, 0, 0.012));
+  // From outside the dot's 18 mm hit sphere, along the direction it faces.
+  camera.position.copy(slot.worldPos).addScaledVector(slot.worldNormal, 0.03);
   camera.lookAt(slot.worldPos);
   session.reef.anchor.updateMatrixWorld(true);
   camera.updateMatrixWorld(true);
+  // Whether the pieces would touch depends on random shapes; not tested here.
+  vi.spyOn(session.reef, 'allWorldBoxes').mockImplementation(function* () { /* none */ });
   session.pick(new Vector2(0, 0), camera);
+  expect(session.state).toMatchObject({ kind: 'placing', blocked: false, parentId, attachIndex: slot.index });
   return slot.index;
 }
 
@@ -74,7 +79,6 @@ describe('TreeSession', () => {
 
   test('plant and undo show at once and survive a reload that started earlier', async () => {
     const attachIndex = clickDot(1);
-    expect(session.state.kind).toBe('placing');
     let release!: () => void;
     holdFetch = new Promise((r) => { release = r; });
     sockets[0]!.deliver({ type: 'tree_hello', polypCount: 2, serverTime: 0, version: 'v2' });
