@@ -183,6 +183,17 @@ describe('TreeSocket', () => {
     expect(FakeWs.created).toHaveLength(1);
   });
 
+  test('a tree_hello resets the backoff', () => {
+    const s = new TreeSocket('ws://t');
+    s.connect();
+    FakeWs.created[0]!.fire('close', {});
+    vi.advanceTimersByTime(1000);
+    FakeWs.created[1]!.fire('message', { data: JSON.stringify({ type: 'tree_hello', polypCount: 0, serverTime: 1 }) });
+    FakeWs.created[1]!.fire('close', {});
+    vi.advanceTimersByTime(1000);
+    expect(FakeWs.created).toHaveLength(3);
+  });
+
   test('tolerates malformed JSON messages silently', () => {
     const cb = vi.fn();
     const s = new TreeSocket('ws://t');
@@ -197,40 +208,6 @@ describe('TreeSocket', () => {
     expect(cb).not.toHaveBeenCalled();
   });
 
-  test('reconnects with exponential backoff on close', () => {
-    const s = new TreeSocket('ws://t');
-    s.connect();
-
-    // First drop: delay = 1000 * 1.8^0 = 1000ms.
-    FakeWs.created[0]!.fire('close', {});
-
-    vi.advanceTimersByTime(999);
-    expect(FakeWs.created).toHaveLength(1);
-
-    vi.advanceTimersByTime(1);
-    expect(FakeWs.created).toHaveLength(2);
-  });
-
-  test('open event resets retries so the next drop starts from baseline', () => {
-    const s = new TreeSocket('ws://t');
-    s.connect();
-
-    // Fail twice to build up retries.
-    FakeWs.created[0]!.fire('close', {});
-    vi.advanceTimersByTime(1000);
-    FakeWs.created[1]!.fire('close', {});
-    vi.advanceTimersByTime(1800);
-
-    // Socket 2: open it successfully then drop.
-    FakeWs.created[2]!.fire('open', {});
-    FakeWs.created[2]!.fire('close', {});
-
-    // Next delay should be 1000ms (retries reset), not 3240ms.
-    vi.advanceTimersByTime(999);
-    expect(FakeWs.created).toHaveLength(3);
-    vi.advanceTimersByTime(1);
-    expect(FakeWs.created).toHaveLength(4);
-  });
 });
 
 describe('defaultTreeWsUrl', () => {

@@ -4,7 +4,7 @@ import {
 import type { PublicPolyp, SimDelta } from '@reef/shared';
 import { generatePolyp, type TipNode } from '@reef/generator';
 import { polypMesh } from './meshAdapter.js';
-import { applySimDecoration } from './simDecor.js';
+import { decorate, tidyDecorations } from './simDecor.js';
 import { disposeTree } from './dispose.js';
 
 /**
@@ -47,6 +47,10 @@ export class Reef {
   // Ids planted from this device. Kept independently of polypsById so a mark
   // that arrives before the polyp (WS/HTTP ordering) applies once it's added.
   private readonly mine = new Set<number>();
+  private readonly decorations = new Map<number, SimDelta[]>();
+
+  /** `finish` completes each new coral, for example with its shaders. */
+  constructor(private readonly finish?: (mesh: Mesh, polyp: PublicPolyp) => void) {}
 
   markMine(id: number): void {
     this.mine.add(id);
@@ -76,12 +80,15 @@ export class Reef {
       disposeTree(obj);
     }
     this.polypsById.clear();
+    this.decorations.clear();
   }
 
   /** The scene node for a polyp id, if it's in the reef. */
   node(id: number): Object3D | undefined {
     return this.polypsById.get(id);
   }
+
+  ids(): number[] { return [...this.polypsById.keys()]; }
 
   hasPolyp(id: number): boolean {
     return this.polypsById.has(id);
@@ -106,6 +113,7 @@ export class Reef {
     node.userData.tips = tips;
     node.userData.targetScale = p.scale;
     node.userData.createdClient = performance.now();
+    this.finish?.(node, p);
     this.anchor.add(node);
     this.polypsById.set(p.id, node);
     if (this.mine.has(p.id)) node.add(mineRing(node));
@@ -117,12 +125,32 @@ export class Reef {
     this.anchor.remove(obj);
     disposeTree(obj);
     this.polypsById.delete(id);
+    this.decorations.delete(id);
   }
 
   applySim(delta: SimDelta): void {
-    const obj = this.polypsById.get(delta.polypId);
+    this.setSim(delta.polypId, [...(this.decorations.get(delta.polypId) ?? []), delta]);
+  }
+
+  /** Replace a coral's decorations. Safe to repeat, and cheap when unchanged. */
+  setSim(id: number, deltas: readonly SimDelta[]): void {
+    const obj = this.polypsById.get(id);
     if (!obj) return;
-    applySimDecoration(obj, delta);
+    const next = tidyDecorations(deltas);
+    const now = this.decorations.get(id) ?? [];
+    if (next.length === now.length
+      && next.every((d, i) => d.kind === now[i]!.kind && d.createdAt === now[i]!.createdAt)) return;
+    this.decorations.set(id, next);
+    decorate(obj, next);
+  }
+
+  /** Drop decorations created before `cutoff`, as the server does. */
+  expireSim(cutoff: number): void {
+    for (const [id, deltas] of this.decorations) {
+      if (deltas.some((d) => d.createdAt < cutoff)) {
+        this.setSim(id, deltas.filter((d) => d.createdAt >= cutoff));
+      }
+    }
   }
 
   animateGrowth(t: number): void {

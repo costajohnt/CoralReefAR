@@ -8,11 +8,14 @@
  * the tests call onXRFrame themselves.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { Light, Object3D, Scene } from 'three';
+import type { InstancedMesh, Light, Scene } from 'three';
 import type { PublicPolyp, ServerMessage, SimDelta } from '@reef/shared';
 import { generatePolyp } from '@reef/generator';
+import type { ComposeController } from './composeController.js';
 import { QuestApp } from './questApp.js';
 import { HotspotLayer } from './hotspotLayer.js';
+import type { PlacedReef } from './placedReef.js';
+import { BARNACLES_NAME } from '../scene/simDecor.js';
 
 vi.mock('@reef/generator', async (importOriginal) => {
   const real = await importOriginal<typeof import('@reef/generator')>();
@@ -26,9 +29,7 @@ interface Internal {
   scene: Scene;
   renderer: unknown;
   session: unknown;
-  reef: { all(): Iterable<Object3D>; node(id: number): Object3D | undefined } | null;
-  reefAnchor: unknown;
-  hotspots: HotspotLayer;
+  placed: PlacedReef | null;
   onXRFrame(f: XRFrame): void;
 }
 const peek = (app: QuestApp): Internal => app as unknown as Internal;
@@ -38,7 +39,7 @@ const coral = (id: number): PublicPolyp => ({
   id, species: 'bulbous', seed: id, colorKey: 'coral-pink',
   position: [0, 0, 0], orientation: [0, 0, 0, 1], scale: 1, createdAt: 0,
 });
-const barnacle = (polypId: number): SimDelta => ({ polypId, kind: 'barnacle', params: { size: 1, u: 0, v: 0 }, createdAt: 0 });
+const barnacle = (polypId: number, createdAt = 0): SimDelta => ({ polypId, kind: 'barnacle', params: { size: 1, u: 0, v: 0 }, createdAt });
 const range = (n: number): number[] => Array.from({ length: n }, (_, i) => i + 1);
 
 const reefResponse = (polyps: PublicPolyp[], sim: SimDelta[] = []) => ({
@@ -77,7 +78,8 @@ type FakeSession = ReturnType<typeof makeSession>;
 
 const requestSession = vi.fn();
 const fetchMock = vi.fn();
-let sockets: Array<{ deliver(msg: ServerMessage): void }> = [];
+let sockets: Array<{ closed: boolean; deliver(msg: ServerMessage): void }> = [];
+const openSockets = (): number => sockets.filter((s) => !s.closed).length;
 
 function makeApp() {
   const ui = { button: document.createElement('button'), status: document.createElement('div') };
@@ -101,8 +103,8 @@ function frame(app: QuestApp, createAnchor?: () => Promise<unknown>): void {
 }
 
 const coralIds = (app: QuestApp): number[] =>
-  [...(peek(app).reef?.all() ?? [])].map((o) => (o.userData.polyp as PublicPolyp).id).sort((a, b) => a - b);
-const hotspotIds = (app: QuestApp): number[] => peek(app).hotspots.hotspots()
+  [...(peek(app).placed?.live.reef.all() ?? [])].map((o) => (o.userData.polyp as PublicPolyp).id).sort((a, b) => a - b);
+const hotspotIds = (app: QuestApp): number[] => (peek(app).placed?.hotspots.hotspots() ?? [])
   .map((h) => HotspotLayer.decodeHotspotId(h.userData.hotspotId as number).polypId).sort((a, b) => a - b);
 
 /** Run frames until the initial load is over. Returns the coral count after each frame. */
@@ -140,6 +142,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', class {
     static OPEN = 1;
     readyState = 1;
+    closed = false;
     constructor() { sockets.push(this); }
     private onMessage: (ev: { data: string }) => void = () => {};
     addEventListener(type: string, cb: (ev: { data: string }) => void): void {
@@ -147,7 +150,7 @@ beforeEach(() => {
     }
     deliver(msg: ServerMessage): void { this.onMessage({ data: JSON.stringify(msg) }); }
     send(): void {}
-    close(): void {}
+    close(): void { this.closed = true; }
   });
 });
 
@@ -217,7 +220,7 @@ describe('QuestApp failed and interrupted starts (#225)', () => {
     await settle();
     expect(app.state).toBe('idle');
     expect(ui.status.textContent).not.toMatch(/Could not load/);
-    expect(sockets).toHaveLength(0);
+    expect(openSockets()).toBe(0);
     await expectFreshEntryWorks(app);
   });
 
@@ -236,7 +239,7 @@ describe('QuestApp failed and interrupted starts (#225)', () => {
     await settle();
     expect(app.state).toBe('interactive');
     expect(coralIds(app)).toEqual([1, 2, 3]);
-    expect(sockets).toHaveLength(1);
+    expect(openSockets()).toBe(1);
   });
 
   it.each(['resolves', 'rejects'] as const)('exit during createAnchor, which then %s', async (outcome) => {
@@ -335,7 +338,7 @@ describe('QuestApp failed and interrupted starts (#225)', () => {
     const { app } = makeApp();
     await expectFreshEntryWorks(app);
     const internal = app as unknown as {
-      beginCompose(at: unknown, yaw: number): void;
+      composer: ComposeController;
       commitCompose(): void;
       overlay: { visible: boolean };
       handleSessionEnd(): void;
@@ -343,7 +346,7 @@ describe('QuestApp failed and interrupted starts (#225)', () => {
     const { Vector3 } = await import('three');
     fetchMock.mockRejectedValue(new Error('offline'));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    internal.beginCompose(new Vector3(0.1, 0.1, 0.1), 0);
+    internal.composer.begin(peek(app).placed!, new Vector3(0.1, 0.1, 0.1), 0);
     internal.commitCompose();
     internal.handleSessionEnd();
     await settle();
@@ -383,7 +386,7 @@ describe('QuestApp initial load (#237)', () => {
   });
 
   it('applies live messages that arrive mid-load after the snapshot, in order', async () => {
-    const { app } = await startLoading(range(12).map(coral), [barnacle(9), barnacle(9)]);
+    const { app } = await startLoading(range(12).map(coral), [barnacle(9, 1), barnacle(9, 2)]);
     expect(app.state).toBe('loading');
     const live = sockets[0]!;
     live.deliver({ type: 'polyp_removed', id: 1 }); // already built
@@ -391,14 +394,14 @@ describe('QuestApp initial load (#237)', () => {
     live.deliver({ type: 'polyp_added', polyp: coral(13) });
     live.deliver({ type: 'polyp_removed', id: 11 });
     live.deliver({ type: 'polyp_added', polyp: coral(11) }); // undone, then restored
-    live.deliver({ type: 'sim_update', updates: [barnacle(9), barnacle(13)] });
+    live.deliver({ type: 'sim_update', updates: [barnacle(9, 3), barnacle(13, 3)] });
     await finishLoading(app);
     expect(app.state).toBe('interactive');
     const expected = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13];
     expect(coralIds(app)).toEqual(expected);
     expect(hotspotIds(app)).toEqual(expected);
     const barnacles = (id: number): number =>
-      peek(app).reef!.node(id)!.children.filter((c) => c.userData.sim).length;
+      (peek(app).placed!.live.reef.node(id)!.getObjectByName(BARNACLES_NAME) as InstancedMesh).count;
     expect(barnacles(9)).toBe(3);
     expect(barnacles(13)).toBe(1);
     // After the load, messages apply at once again.

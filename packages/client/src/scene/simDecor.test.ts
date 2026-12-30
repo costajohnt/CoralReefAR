@@ -1,99 +1,72 @@
 import { describe, expect, test } from 'vitest';
-import { Group, Mesh, MeshStandardMaterial, SphereGeometry } from 'three';
-import type { SimDelta } from '@reef/shared';
-import { applySimDecoration } from './simDecor.js';
+import { Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, SphereGeometry, Vector3 } from 'three';
+import { SIM_MAX_PER_KIND, type SimDelta, type SimKind } from '@reef/shared';
+import { BARNACLES_NAME, decorate, tidyDecorations } from './simDecor.js';
 
-function fakePolyp(color = 0xcc4477): Mesh {
-  const geom = new SphereGeometry(0.1, 8, 6);
-  const mat = new MeshStandardMaterial({ color, roughness: 0.7 });
-  return new Mesh(geom, mat);
-}
+const fakePolyp = (color = 0xcc4477): Mesh<SphereGeometry, MeshStandardMaterial> =>
+  new Mesh(new SphereGeometry(0.1, 8, 6), new MeshStandardMaterial({ color, roughness: 0.7 }));
+const delta = (kind: SimKind, createdAt = 0, params: Record<string, number> = {}): SimDelta =>
+  ({ polypId: 1, kind, params, createdAt });
+const barnaclesOf = (polyp: Mesh): InstancedMesh => polyp.getObjectByName(BARNACLES_NAME) as InstancedMesh;
 
-function delta(kind: 'barnacle' | 'algae' | 'weather', params: Record<string, number> = {}): SimDelta {
-  return { polypId: 1, kind, params, createdAt: Date.now() };
-}
+describe('tidyDecorations', () => {
+  test('drops repeats and keeps the newest of each kind up to its cap, oldest first', () => {
+    const many = Array.from({ length: 20 }, (_, i) => delta('barnacle', i));
+    const kept = tidyDecorations([...many, ...many, delta('algae', 3)]);
+    expect(kept.filter((d) => d.kind === 'algae')).toHaveLength(1);
+    const barnacles = kept.filter((d) => d.kind === 'barnacle').map((d) => d.createdAt);
+    expect(barnacles).toEqual(many.slice(-SIM_MAX_PER_KIND.barnacle).map((d) => d.createdAt));
+  });
 
-describe('applySimDecoration — barnacle', () => {
-  test('adds a child mesh marked with userData.sim', () => {
+  test('leaves a tidy list as it is, including two kinds from one tick', () => {
+    const list = [delta('algae', 1), delta('weather', 1), delta('algae', 2)];
+    expect(tidyDecorations(list)).toEqual(list);
+  });
+});
+
+describe('decorate', () => {
+  test('all barnacles of a coral are one instanced mesh on its surface', () => {
     const polyp = fakePolyp();
-    applySimDecoration(polyp, delta('barnacle', { size: 0.5, u: 0.3, v: 0.6 }));
-
+    decorate(polyp, [delta('barnacle', 1, { u: 1, v: 1, size: 0.5 }), delta('barnacle', 2)]);
     expect(polyp.children).toHaveLength(1);
-    const barnacle = polyp.children[0] as Mesh;
-    expect(barnacle.isMesh).toBe(true);
-    expect(barnacle.userData.sim).toBe(true);
+    const mesh = barnaclesOf(polyp);
+    expect(mesh.count).toBe(2);
+    for (let i = 0; i < mesh.count; i++) {
+      const m = new Matrix4();
+      mesh.getMatrixAt(i, m);
+      const p = new Vector3().setFromMatrixPosition(m);
+      expect(Math.hypot(p.x, p.z)).toBeLessThanOrEqual(0.061);
+      expect(p.y).toBeLessThanOrEqual(0.041); // false for NaN too
+      expect(m.getMaxScaleOnAxis()).toBeCloseTo(0.5);
+    }
   });
 
-  test('position is bounded to the polyp surface (|xz| ≤ 0.06, y ≤ 0.04)', () => {
-    // The placement math: r = 0.02 + v * 0.04, y = v * 0.04. Both capped at
-    // v = 1. A bad refactor could let the barnacle drift into space.
+  test('algae turns the colour greener; weather lowers its saturation', () => {
+    const algae = fakePolyp(0xff0000);
+    decorate(algae, [delta('algae')]);
+    expect(algae.material.color.g).toBeGreaterThan(0);
+    expect(algae.material.color.r).toBeLessThan(1);
+
+    const weather = fakePolyp(0xff4477);
+    const before = weather.material.color.getHSL({ h: 0, s: 0, l: 0 });
+    decorate(weather, [delta('weather')]);
+    const after = weather.material.color.getHSL({ h: 0, s: 0, l: 0 });
+    expect(after.s).toBeCloseTo(before.s * 0.8, 5);
+    expect(after.l).toBeCloseTo(before.l, 5);
+  });
+
+  test('replaces what was there, and an empty list restores the plain coral', () => {
     const polyp = fakePolyp();
-    applySimDecoration(polyp, delta('barnacle', { u: 1, v: 1 }));
-
-    const b = polyp.children[0]!;
-    expect(Math.hypot(b.position.x, b.position.z)).toBeLessThanOrEqual(0.061);
-    expect(b.position.y).toBeLessThanOrEqual(0.041);
-  });
-
-  test('missing params fall back to sensible defaults without throwing', () => {
-    // NaN / undefined / non-number values should be replaced per the num()
-    // helper, not render as NaN on the mesh.
-    const polyp = fakePolyp();
-    applySimDecoration(polyp, delta('barnacle', {}));
-
-    const b = polyp.children[0]!;
-    expect(Number.isFinite(b.position.x)).toBe(true);
-    expect(Number.isFinite(b.position.y)).toBe(true);
-    expect(Number.isFinite(b.position.z)).toBe(true);
-  });
-});
-
-describe('applySimDecoration — algae', () => {
-  test('lerps the material color toward green-ish', () => {
-    const polyp = fakePolyp(0xff0000); // start bright red
-    const before = (polyp.material as MeshStandardMaterial).color.clone();
-
-    applySimDecoration(polyp, delta('algae'));
-
-    const after = (polyp.material as MeshStandardMaterial).color;
-    // Green channel grew, red dropped. Lerp toward 0x4a6b2f at 0.15.
-    expect(after.g).toBeGreaterThan(before.g);
-    expect(after.r).toBeLessThan(before.r);
-  });
-
-  test('does not add child meshes (no geometry change)', () => {
-    const polyp = fakePolyp();
-    applySimDecoration(polyp, delta('algae'));
+    const plain = polyp.material.color.getHex();
+    decorate(polyp, [delta('algae'), delta('barnacle')]);
+    decorate(polyp, [delta('algae'), delta('barnacle')]);
+    expect(polyp.children).toHaveLength(1);
+    decorate(polyp, []);
     expect(polyp.children).toHaveLength(0);
+    expect(polyp.material.color.getHex()).toBe(plain);
   });
-});
 
-describe('applySimDecoration — weather', () => {
-  test('reduces color saturation', () => {
-    const polyp = fakePolyp(0xff4477); // saturated pink
-    const hslBefore = { h: 0, s: 0, l: 0 };
-    (polyp.material as MeshStandardMaterial).color.getHSL(hslBefore);
-
-    applySimDecoration(polyp, delta('weather'));
-
-    const hslAfter = { h: 0, s: 0, l: 0 };
-    (polyp.material as MeshStandardMaterial).color.getHSL(hslAfter);
-    // s scaled by 0.8
-    expect(hslAfter.s).toBeLessThan(hslBefore.s);
-    expect(hslAfter.s).toBeCloseTo(hslBefore.s * 0.8, 5);
-    // hue + lightness untouched
-    expect(hslAfter.h).toBeCloseTo(hslBefore.h, 5);
-    expect(hslAfter.l).toBeCloseTo(hslBefore.l, 5);
-  });
-});
-
-describe('applySimDecoration — non-mesh target', () => {
-  test('silently no-ops on a non-Mesh Object3D for algae + weather paths', () => {
-    // getMaterial() returns undefined for a Group, so the color-mutating
-    // branches skip. A future refactor that wraps polyps in a Group would
-    // trip this silently; the test documents that that would be broken.
-    const g = new Group();
-    expect(() => applySimDecoration(g, delta('algae'))).not.toThrow();
-    expect(() => applySimDecoration(g, delta('weather'))).not.toThrow();
+  test('a target without a material only gets barnacles', () => {
+    expect(() => decorate(new Group(), [delta('algae'), delta('weather')])).not.toThrow();
   });
 });

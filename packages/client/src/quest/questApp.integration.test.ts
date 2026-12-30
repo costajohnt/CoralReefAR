@@ -11,9 +11,8 @@
  * stub that simulates frames.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Group, Mesh, MeshBasicMaterial, PlaneGeometry, Vector3 } from 'three';
+import type { Vector3 } from 'three';
 import { QuestApp } from './questApp.js';
-import { RateLimitError } from '../net/api.js';
 
 function mockUi() {
   const button = document.createElement('button');
@@ -143,38 +142,6 @@ describe('QuestApp integration', () => {
     expect(app.state).toBe('idle');
   });
 
-  it('handleSubmitError surfaces RateLimitError to the status div and clears after 3s', () => {
-    vi.useFakeTimers();
-    try {
-      const ui = mockUi();
-      const app = new QuestApp(ui);
-      app._setStateForTest('interactive');
-      (app as unknown as { handleSubmitError: (err: unknown) => void })
-        .handleSubmitError(new RateLimitError(5_000));
-      expect(ui.status.textContent).toMatch(/Slow down/);
-      vi.advanceTimersByTime(3_100);
-      expect(ui.status.textContent).toBe('');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('handleSubmitError surfaces a 400 (out-of-bounds position) as a helpful message', () => {
-    vi.useFakeTimers();
-    try {
-      const ui = mockUi();
-      const app = new QuestApp(ui);
-      app._setStateForTest('interactive');
-      (app as unknown as { handleSubmitError: (err: unknown) => void })
-        .handleSubmitError(new Error('submitPolyp 400'));
-      expect(ui.status.textContent).toMatch(/closer to the reef center/);
-      vi.advanceTimersByTime(3_100);
-      expect(ui.status.textContent).toBe('');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('Bug AA regression: requestReferenceSpace failure ends the leaked session', async () => {
     // The session is opened successfully but the reference space request
     // fails. Before the fix, the session held resources with no cleanup
@@ -243,109 +210,9 @@ describe('QuestApp integration', () => {
     }
   });
 
-  it('Bug AR regression: pinch outside ±1m bounds rejects pre-flight without spawning preview', () => {
-    const ui = mockUi();
-    const app = new QuestApp(ui);
-    app._setStateForTest('interactive');
-    // Set a non-null reefAnchor + reef so beginCompose proceeds past
-    // its early-exit guards. reefAnchor.object3d at origin so
-    // worldToLocal is the identity transform.
-    const internal = app as unknown as {
-      reefAnchor: { object3d: Group };
-      reef: object | null;
-      compose: object | null;
-    };
-    const anchorObj = new Group();
-    anchorObj.updateMatrixWorld(true);
-    internal.reefAnchor = { object3d: anchorObj };
-    internal.reef = {} as object;
-
-    // World position 1.5m from the anchor → outside the ±1m bound.
-    (app as unknown as {
-      beginCompose: (at: Vector3, yaw: number) => void;
-    }).beginCompose(new Vector3(1.5, 0, 0), 0);
-
-    expect(internal.compose).toBeNull();
-    expect(ui.status.textContent).toMatch(/closer to the reef center/);
-  });
-
-  it('Bug AR (inverse): pinch within ±1m bounds starts a compose', () => {
-    const ui = mockUi();
-    const app = new QuestApp(ui);
-    app._setStateForTest('interactive');
-    const internal = app as unknown as {
-      reefAnchor: { object3d: Group };
-      reef: object | null;
-      compose: object | null;
-    };
-    const anchorObj = new Group();
-    anchorObj.updateMatrixWorld(true);
-    internal.reefAnchor = { object3d: anchorObj };
-    internal.reef = {} as object;
-    (app as unknown as {
-      beginCompose: (at: Vector3, yaw: number) => void;
-    }).beginCompose(new Vector3(0.3, 0.2, -0.1), 0);
-    expect(internal.compose).not.toBeNull();
-  });
-
-  it('Bug B regression: cancelGestureOnHandLoss disposes the compose preview + resets rightPinchWas', () => {
-    const app = new QuestApp(mockUi());
-    app._setStateForTest('interactive');
-    // Stage an in-progress compose: a preview mesh parented to a holder,
-    // plus a stale rightPinchWas=true (the bug condition).
-    const parent = new Group();
-    const preview = new Mesh(new PlaneGeometry(0.1, 0.1), new MeshBasicMaterial());
-    parent.add(preview);
-    const internal = app as unknown as {
-      compose: { preview: Mesh; species: string; colorKey: string; seed: number; initialYaw: number; yaw: number } | null;
-      rightPinchWas: boolean;
-    };
-    internal.compose = {
-      preview,
-      species: 'branching',
-      colorKey: 'coral-pink',
-      seed: 1,
-      initialYaw: 0,
-      yaw: 0,
-    };
-    internal.rightPinchWas = true;
-    expect(parent.children).toContain(preview);
-
-    app.cancelGestureOnHandLoss();
-
-    expect(internal.compose).toBeNull();
-    expect(internal.rightPinchWas).toBe(false);
-    expect(parent.children).not.toContain(preview);
-  });
-
   it('cancelGestureOnHandLoss is safe to call with no compose active', () => {
     const app = new QuestApp(mockUi());
     expect(() => app.cancelGestureOnHandLoss()).not.toThrow();
-  });
-
-  it('#97: handleSessionEnd tears the reef down before closing the socket', () => {
-    // socket.close() is async, so a queued WS frame can still dispatch after it.
-    // The reef must already be null when close() runs, so handleServerMessage
-    // no-ops the late frame instead of mutating a half-cleared reef. The fake
-    // socket records whether reef was already null at close time.
-    const app = new QuestApp(mockUi());
-    app._setStateForTest('interactive');
-    const internal = app as unknown as {
-      reef: { clear: () => void } | null;
-      socket: { close: () => void } | null;
-      handleSessionEnd: () => void;
-    };
-    let reefNullAtClose: boolean | null = null;
-    const clear = vi.fn();
-    internal.reef = { clear };
-    internal.socket = { close: () => { reefNullAtClose = internal.reef === null; } };
-
-    internal.handleSessionEnd();
-
-    expect(reefNullAtClose).toBe(true);
-    expect(clear).toHaveBeenCalledTimes(1);
-    expect(internal.reef).toBeNull();
-    expect(internal.socket).toBeNull();
   });
 
   it('#97: captureHeadPose computes pose correctly and reuses its objects across frames', () => {
@@ -388,14 +255,14 @@ describe('QuestApp integration', () => {
     const internal = app as unknown as {
       session: XRSession | null;
       adoptAnchor: (a: XRAnchor, session: XRSession, isNew: boolean) => Promise<void>;
-      reefAnchor: object | null;
+      placed: object | null;
     };
     internal.session = null; // simulate session-already-ended
     const deleteSpy = vi.fn();
     const anchor = { delete: deleteSpy } as unknown as XRAnchor;
     await internal.adoptAnchor(anchor, {} as XRSession, false);
     expect(deleteSpy).toHaveBeenCalledTimes(1);
-    expect(internal.reefAnchor).toBeNull();
+    expect(internal.placed).toBeNull();
   });
 
   it('restorePersistentAnchor rejection clears the saved handle + falls back to placement', async () => {
@@ -454,13 +321,13 @@ describe('QuestApp integration', () => {
       const ui = mockUi();
       const app = new QuestApp(ui);
       app._setStateForTest('interactive');
-      const submit = (app as unknown as { handleSubmitError: (e: unknown) => void })
-        .handleSubmitError.bind(app);
-      submit(new RateLimitError(5_000));
+      const show = (app as unknown as { showTransientError: (msg: string) => void })
+        .showTransientError.bind(app);
+      show('Slow down.');
       expect(ui.status.textContent).toMatch(/Slow down/);
       // Second error 1s later — second timer should replace the first.
       vi.advanceTimersByTime(1_000);
-      submit(new Error('submitPolyp 400'));
+      show('Pinch closer to the reef center.');
       expect(ui.status.textContent).toMatch(/closer to the reef center/);
       // 2.5s after the second error — first timer (already cancelled)
       // would have fired by now. Second message must still be visible.

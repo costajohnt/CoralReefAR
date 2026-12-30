@@ -24,6 +24,13 @@ export type PolypInput = Omit<Polyp, 'id' | 'createdAt' | 'deviceHash' | 'delete
 
 export type SimKind = 'algae' | 'barnacle' | 'weather';
 
+/**
+ * Decorations kept per coral. Without a cap an old coral gathers a new one
+ * every few days for as long as it lives, until every old coral is the same
+ * green and the decorations outweigh the reef (#226).
+ */
+export const SIM_MAX_PER_KIND: Readonly<Record<SimKind, number>> = { barnacle: 6, algae: 3, weather: 2 };
+
 export interface SimDelta {
   polypId: number;
   kind: SimKind;
@@ -35,6 +42,11 @@ export interface ReefState {
   polyps: PublicPolyp[];
   sim: SimDelta[];
   serverTime: number;
+  /**
+   * Changes with every write on the server. A hello carrying the same version
+   * means nothing was missed. Absent from older servers.
+   */
+  version?: string;
   /** Reef-wide ecosystem state (#117). Absent from older servers. */
   ecosystem?: import('./ecosystem.js').EcosystemState;
   /** Set for every room except `main` (#113). */

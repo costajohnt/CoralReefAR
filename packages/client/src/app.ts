@@ -1,17 +1,13 @@
-import { PerspectiveCamera, Scene, WebGLRenderer, type Mesh } from 'three';
-import { computeGestureFrame, type PublicPolyp, type TouchPair } from '@reef/shared';
-import { Reef } from './scene/reef.js';
+import { PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { computeGestureFrame, type ReefState, type TouchPair } from '@reef/shared';
+import { LiveReef } from './scene/liveReef.js';
 import { installLighting } from './scene/lighting.js';
-import { installSway } from './scene/currentSway.js';
-import { installPulse } from './scene/pulse.js';
 import { FishSchool } from './sim/fish.js';
-import { EcosystemView } from './sim/ecosystemView.js';
 import { Placement } from './placement.js';
 import { Picker } from './ui/picker.js';
 import { MyPolyps } from './ui/mine.js';
 import { wireExportButton } from './ui/exportButton.js';
-import { fetchReef, submitPolyp, RateLimitError } from './net/api.js';
-import { ReefSocket, defaultWsUrl } from './net/ws.js';
+import { submitPolyp, RateLimitError } from './net/api.js';
 import { RoomError, roomLabel } from './net/room.js';
 import { readTrackerFromUrl, selectProvider, startWebXRIfRequested } from './tracking/index.js';
 import type { WebXRHitTestProvider } from './tracking/webxrHitTest.js';
@@ -28,27 +24,23 @@ export interface AppOptions {
   statusEl: HTMLElement;
 }
 
-const SWAY_INSTALLED = Symbol('sway-installed');
-const PULSE_INSTALLED = Symbol('pulse-installed');
+const LOOKING = 'Looking for the reef…';
+const TAP_TO_PLACE = 'Tap a spot to place your polyp.';
+const LOAD_FAILED = 'Could not load the reef. Check your connection. Trying again…';
 
 export class App {
   readonly scene = new Scene();
   readonly camera: PerspectiveCamera;
   readonly renderer: WebGLRenderer;
-  private readonly reef = new Reef();
+  private readonly live: LiveReef;
   private readonly placement: Placement;
   private readonly picker: Picker;
   // Null when the page has no #undoBtn (the feature is optional UI).
   private readonly mine: MyPolyps | null;
   private readonly fish = new FishSchool();
-  // Reef-wide bleaching (#117), shared by every polyp's sway shader.
-  private readonly bleach = { value: 0 };
-  private readonly eco: EcosystemView;
-  private readonly swayClock = { value: 0 };
   // Selected in start() after we've given the 8th Wall engine script a chance
   // to load; picking here would always lose the race.
   private tracker!: TrackingProvider;
-  private readonly socket = new ReefSocket(defaultWsUrl());
   private readonly statusEl: HTMLElement;
   private statusText = '';
   // Names the room ahead of every status when it isn't `main` (#113).
@@ -85,21 +77,24 @@ export class App {
     this.camera = new PerspectiveCamera(60, 1, 0.01, 30);
     this.camera.position.set(0, 0, 0);
 
-    installLighting(this.scene);
-    this.scene.add(this.reef.anchor);
-    this.reef.anchor.add(this.fish.points);
-
-    this.placement = new Placement(this.reef, this.camera, this.reef.anchor);
-    this.picker = new Picker(opts.pickerRoot);
-    this.eco = new EcosystemView({
+    this.live = new LiveReef({
       fish: this.fish,
-      bleach: this.bleach,
-      statusEl: opts.pickerRoot.querySelector<HTMLElement>('#reefHealth'),
+      healthEl: opts.pickerRoot.querySelector<HTMLElement>('#reefHealth'),
+      onLoaded: (state, first) => this.onLoaded(state, first),
+      onLoadFailed: (e) => this.onLoadFailed(e),
+      onRemoved: (id) => this.mine?.removed(id),
     });
+
+    installLighting(this.scene);
+    this.scene.add(this.live.reef.anchor);
+    this.live.reef.anchor.add(this.fish.points);
+
+    this.placement = new Placement(this.live.reef, this.camera, this.live.reef.anchor);
+    this.picker = new Picker(opts.pickerRoot);
     const undoBtn = opts.pickerRoot.querySelector<HTMLButtonElement>('#undoBtn');
     this.mine = undoBtn
       ? new MyPolyps({
-          reef: this.reef,
+          reef: this.live,
           undoBtn,
           noteEl: opts.pickerRoot.querySelector<HTMLElement>('#mineNote'),
           setHint: (t) => this.picker.setHint(t),
@@ -110,10 +105,9 @@ export class App {
       : null;
 
     const exportBtn = opts.pickerRoot.querySelector<HTMLButtonElement>('#exportBtn');
-    if (exportBtn) wireExportButton(exportBtn, this.reef, (t) => this.picker.setHint(t));
+    if (exportBtn) wireExportButton(exportBtn, this.live.reef, (t) => this.picker.setHint(t));
 
     this.wireInteractions();
-    this.wireSocket();
     this.onResize();
     window.addEventListener('resize', () => this.onResize());
   }
@@ -158,21 +152,19 @@ export class App {
         canvasElement: this.opts.canvas,
       });
       // Until the marker is found, the reef would sit at the engine's origin.
-      this.reef.anchor.visible = false;
+      this.live.reef.anchor.visible = false;
       this.engineLoop = renderWithTracker(this.tracker, this, (t) => this.loop(t));
     }
     this.tracker.onAnchorFound(({ pose }) => {
-      applyAnchorPose(this.reef.anchor, pose.elements);
-      this.fish.setWorldScale(this.reef.anchor.scale.x);
+      applyAnchorPose(this.live.reef.anchor, pose.elements);
+      this.fish.setWorldScale(this.live.reef.anchor.scale.x);
       if (this.anchored) return;
       this.anchored = true;
-      this.reef.anchor.visible = true;
+      this.live.reef.anchor.visible = true;
       // The tap that placed the reef can still deliver its touchend and click.
       if (this.xrLoop) this.placementLockedUntil = Date.now() + 500;
       // Placement statuses overwrite a load error, so say it again here.
-      this.setStatus(this.loadFailed
-        ? 'Could not load the reef. Check your connection and refresh.'
-        : 'Tap a spot to place your polyp.');
+      this.setStatus(this.loadFailed ? LOAD_FAILED : TAP_TO_PLACE);
       this.picker.show();
     });
     this.tracker.onAnchorLost(() => {
@@ -180,22 +172,21 @@ export class App {
       // see the scene pinned to a stale pose. The picker hides too — they
       // can't place against a lost anchor.
       this.anchored = false;
-      this.reef.anchor.visible = false;
+      this.live.reef.anchor.visible = false;
       this.picker.hide();
       this.placement.reset();
       this.picker.setCommittable(false);
       // Drop any in-flight two-finger state; otherwise the next touchend
       // after the anchor returns would suppress a legitimate tap.
       this.gesturePrev = null;
-      this.setStatus('Looking for the reef…');
+      this.setStatus(LOOKING);
     });
     // Before start(): an engine-driven loop can tick before it resolves.
     this.running = true;
     await this.tracker.start();
-    if (!this.anchored && !this.xrLoop) this.setStatus('Looking for the reef…');
+    if (!this.anchored && !this.xrLoop) this.setStatus(LOOKING);
 
-    void this.loadInitial();
-    this.socket.connect();
+    this.live.start().catch(() => undefined); // onLoadFailed has it
     if (!this.xrLoop && !this.engineLoop) requestAnimationFrame((t) => this.loop(t));
   }
 
@@ -228,12 +219,12 @@ export class App {
       this.running = false;
       this.setStatus('AR ended. Refresh to start again.');
     });
-    guidePlacement(tracker, this.scene, this.reef.anchor, (t) => this.setStatus(t));
+    guidePlacement(tracker, this.scene, this.live.reef.anchor, (t) => this.setStatus(t));
   }
 
   stop(): void {
     this.running = false;
-    this.socket.close();
+    this.live.stop();
     // tracker is only assigned in start(); guard so stop() pre-start is safe.
     if (this.tracker) void this.tracker.destroy();
   }
@@ -248,52 +239,35 @@ export class App {
     await this.opts.video.play().catch(() => {});
   }
 
-  private async loadInitial(): Promise<void> {
-    try {
-      const state = await fetchReef();
-      if (state.room) {
-        this.statusPrefix = `${roomLabel(state.room)}: `;
-        this.setStatus(this.statusText);
-      }
-      for (const p of state.polyps) this.reef.addPolyp(p, false);
-      for (const d of state.sim) this.reef.applySim(d);
-      this.eco.apply(state.ecosystem, { immediate: true });
-      this.installSwayOnNewMeshes();
-      void this.mine?.load();
-    } catch (e) {
-      this.loadFailed = true;
-      // Without this, a failed fetch looks identical to an empty reef — new
-      // visitors think nobody has planted and may plant a duplicate, or an
-      // operator never sees that they've misconfigured CORS/DNS.
-      // Must surface via #status (visible on start) rather than #hint, which
-      // lives inside the still-hidden picker until the anchor is found.
-      console.error('Failed to load reef', e);
-      if (e instanceof RoomError) {
-        // Kept in front of later statuses ("Tap a spot…"), which would hide it.
-        this.statusPrefix = `${e.message} `;
-        this.setStatus('');
-      } else {
-        this.setStatus('Could not load the reef. Check your connection and refresh.');
-      }
+  private onLoaded(state: ReefState, first: boolean): void {
+    if (!first) return;
+    this.statusPrefix = state.room ? `${roomLabel(state.room)}: ` : '';
+    if (this.loadFailed) {
+      this.loadFailed = false;
+      this.statusText = this.anchored ? TAP_TO_PLACE : LOOKING;
     }
+    this.setStatus(this.statusText);
+    const count = state.polyps.length;
+    if (count > 0) {
+      this.picker.setHint(`${count} ${count === 1 ? 'coral' : 'corals'} already here. Tap a spot to plant yours.`);
+    }
+    void this.mine?.load();
   }
 
-  private installSwayOnNewMeshes(): void {
-    for (const obj of this.reef.all()) {
-      const m = obj as Mesh;
-      if (!m.isMesh) continue;
-      const flags = m.userData as Record<PropertyKey, unknown>;
-      if (!flags[SWAY_INSTALLED]) {
-        installSway(m, this.swayClock, this.bleach);
-        flags[SWAY_INSTALLED] = true;
-      }
-      if (!flags[PULSE_INSTALLED]) {
-        const polyp = m.userData.polyp as PublicPolyp | undefined;
-        if (polyp) {
-          installPulse(m, this.swayClock, polyp.seed);
-          flags[PULSE_INSTALLED] = true;
-        }
-      }
+  private onLoadFailed(e: unknown): void {
+    // Without this, a failed fetch looks identical to an empty reef: new
+    // visitors think nobody has planted and may plant a duplicate, or an
+    // operator never sees that they've misconfigured CORS/DNS.
+    // Must surface via #status (visible on start) rather than #hint, which
+    // lives inside the still-hidden picker until the anchor is found.
+    this.loadFailed = true;
+    console.error('Failed to load reef', e);
+    if (e instanceof RoomError) {
+      // Kept in front of later statuses ("Tap a spot…"), which would hide it.
+      this.statusPrefix = `${e.message} `;
+      this.setStatus('');
+    } else {
+      this.setStatus(LOAD_FAILED);
     }
   }
 
@@ -366,7 +340,7 @@ export class App {
 
   private handleTap(x: number, y: number): void {
     // Hidden means not placed yet, or the anchor is lost.
-    if (!this.reef.anchor.visible) return;
+    if (!this.live.reef.anchor.visible) return;
     // A new preview would re-enable Grow, then be wiped by the reply.
     if (this.submitting) return;
     if (Date.now() < this.placementLockedUntil) return;
@@ -398,8 +372,7 @@ export class App {
         scale: r.scale,
       });
       this.placement.reset();
-      this.reef.addPolyp(saved, true);
-      this.installSwayOnNewMeshes();
+      this.live.addPolyp(saved);
       this.mine?.planted(saved.id);
       this.picker.setSubmitting(false);
       this.picker.setCommittable(false);
@@ -432,33 +405,6 @@ export class App {
     }
   }
 
-  private wireSocket(): void {
-    this.socket.on((msg) => {
-      if (msg.type === 'hello') this.onHello(msg.polypCount);
-      else if (msg.type === 'polyp_added') this.onRemoteAdded(msg.polyp);
-      else if (msg.type === 'polyp_removed') {
-        this.reef.removePolyp(msg.id);
-        this.mine?.removed(msg.id);
-      }
-      else if (msg.type === 'sim_update') {
-        for (const d of msg.updates) this.reef.applySim(d);
-        this.eco.apply(msg.ecosystem);
-      }
-    });
-  }
-
-  private onHello(count: number): void {
-    if (count === 0) return;
-    const word = count === 1 ? 'coral' : 'corals';
-    this.picker.setHint(`${count} ${word} already here. Tap a spot to plant yours.`);
-  }
-
-  private onRemoteAdded(p: PublicPolyp): void {
-    if (this.reef.hasPolyp(p.id)) return;
-    this.reef.addPolyp(p, true);
-    this.installSwayOnNewMeshes();
-  }
-
   private onResize(): void {
     // The session owns the framebuffer size and the camera projection.
     if (this.renderer.xr.isPresenting) return;
@@ -479,10 +425,7 @@ export class App {
     if (!this.running) return;
     const dt = Math.min(0.05, (t - this.lastFrameT) / 1000 || 0.016);
     this.lastFrameT = t;
-    this.swayClock.value = t / 1000;
-    this.fish.update(dt);
-    this.eco.update(dt);
-    this.reef.animateGrowth(t);
+    this.live.update(t, dt);
     this.renderer.render(this.scene, this.camera);
     if (!this.xrLoop && !this.engineLoop) requestAnimationFrame((tt) => this.loop(tt));
   }

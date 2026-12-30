@@ -117,7 +117,7 @@ describe('ReefSocket', () => {
     expect(FakeWs.created).toHaveLength(9);
   });
 
-  test('an open event resets retries so the next drop starts from baseline', () => {
+  test('the hello, not the open event, resets the backoff: a full server opens, then refuses', () => {
     const s = new ReefSocket('ws://t');
     s.connect();
     // Fail a few times to build up retries.
@@ -125,14 +125,18 @@ describe('ReefSocket', () => {
     vi.advanceTimersByTime(1000);
     FakeWs.created[1]!.fire('close', {});
     vi.advanceTimersByTime(1800);
-    // Now we're on socket index 2. Successfully open it.
+    // Socket 2 opens and is refused without a hello: still backing off.
     FakeWs.created[2]!.fire('open', {});
-    // Drop again: next delay should be 1000ms (retries reset to 0), not 3240.
-    FakeWs.created[2]!.fire('close', {});
-    vi.advanceTimersByTime(999);
+    FakeWs.created[2]!.fire('close', { code: 1013 });
+    vi.advanceTimersByTime(3239);
     expect(FakeWs.created).toHaveLength(3);
     vi.advanceTimersByTime(1);
     expect(FakeWs.created).toHaveLength(4);
+    // Socket 3 is greeted: the next drop starts from the baseline again.
+    FakeWs.created[3]!.fire('message', { data: JSON.stringify({ type: 'hello', polypCount: 0, serverTime: 1 }) });
+    FakeWs.created[3]!.fire('close', {});
+    vi.advanceTimersByTime(1000);
+    expect(FakeWs.created).toHaveLength(5);
   });
 
   test('close() on the socket stops reconnects', () => {

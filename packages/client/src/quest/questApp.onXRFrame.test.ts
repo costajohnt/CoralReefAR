@@ -19,6 +19,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Object3D, Vector3 } from 'three';
+import type { LiveReef } from '../scene/liveReef.js';
 import { QuestApp } from './questApp.js';
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -93,12 +94,11 @@ function makeFrame(opts: {
 
 interface Internal {
   renderer: { render: ReturnType<typeof vi.fn> } | null;
-  reefAnchor: { object3d: Object3D } | null;
+  placed: { object3d: Object3D; live: LiveReef; visitors: { count(): number; object3d: Object3D } | null } | null;
   pendingAnchorPose: unknown;
-  compose: { preview: Object3D; yaw: number; initialYaw: number } | null;
+  composer: { current: { preview: Object3D; yaw: number; initialYaw: number } | null };
   rightPinchWas: boolean;
   lastHeadPosition: Vector3 | null;
-  ambientClock: { value: number };
   scene: Object3D;
   onXRFrame: (f: XRFrame) => void;
 }
@@ -148,7 +148,7 @@ async function bootToInteractive(hand: ReturnType<typeof makeRightHand>) {
   // The anchor object3d joined the scene after the promotion frame rendered;
   // one settling frame applies its pose and refreshes matrixWorld.
   booted.internal.onXRFrame(makeFrame({ hand }));
-  expect(booted.internal.reefAnchor!.object3d.matrixWorld.elements.slice(12, 15))
+  expect(booted.internal.placed!.object3d.matrixWorld.elements.slice(12, 15))
     .toEqual([ANCHOR_OFFSET.x, ANCHOR_OFFSET.y, ANCHOR_OFFSET.z]);
   return booted;
 }
@@ -198,20 +198,19 @@ describe('QuestApp.onXRFrame orchestration', () => {
     const refSpace = await session.requestReferenceSpace.mock.results[0]!.value;
     expect(createAnchor).toHaveBeenCalledWith(placementTransform, refSpace);
     expect(internal.pendingAnchorPose).toBeNull();
-    // Viewer pose was consumed for the head pose, the clock ticked, and the
-    // frame ended in a render.
+    // Viewer pose was consumed for the head pose and the frame ended in a render.
     expect(internal.lastHeadPosition!.toArray()).toEqual([0, 1.6, 0]);
-    expect(internal.ambientClock.value).toBe(2.5);
     expect(internal.renderer!.render).toHaveBeenCalledTimes(1);
 
     // Async tail: anchor adopted, reef fetched, state advanced.
     await vi.waitFor(() => expect(app.state).toBe('interactive'));
-    expect(internal.reefAnchor).not.toBeNull();
-    expect(internal.scene.children).toContain(internal.reefAnchor!.object3d);
+    expect(internal.placed).not.toBeNull();
+    expect(internal.scene.children).toContain(internal.placed!.object3d);
     expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/reef$/));
 
     // Second frame: nothing left to promote, anchor pose is applied instead.
     internal.onXRFrame(frame);
+    expect(internal.placed!.live.clock.value).toBe(2.5);
     expect(createAnchor).toHaveBeenCalledTimes(1);
     expect((frame as unknown as { getPose: ReturnType<typeof vi.fn> }).getPose)
       .toHaveBeenCalledWith(anchor.anchorSpace, refSpace);
@@ -229,7 +228,7 @@ describe('QuestApp.onXRFrame orchestration', () => {
 
     await vi.waitFor(() => expect(app.state).toBe('error'));
     expect(ui.status.textContent).toBe('Anchor failed: anchors unsupported');
-    expect(internal.reefAnchor).toBeNull();
+    expect(internal.placed).toBeNull();
   });
 
   it('pinch-start / mid-pinch twist / pinch-end across frames composes and submits a polyp', async () => {
@@ -242,17 +241,17 @@ describe('QuestApp.onXRFrame orchestration', () => {
     hand.setGap(0.01);
     const pinchPoint = { ...hand.index }; // free-space compose anchors at the index tip
     internal.onXRFrame(frame);
-    expect(internal.compose).not.toBeNull();
+    expect(internal.composer.current).not.toBeNull();
     expect(internal.rightPinchWas).toBe(true);
-    const preview = internal.compose!.preview;
-    expect(preview.parent).toBe(internal.reefAnchor!.object3d);
-    expect(internal.compose!.initialYaw).toBeCloseTo(0);
+    const preview = internal.composer.current!.preview;
+    expect(preview.parent).toBe(internal.placed!.object3d);
+    expect(internal.composer.current!.initialYaw).toBeCloseTo(0);
 
     // Frame 2: still pinched, wrist twisted 0.5 rad -> preview follows.
     hand.wristYaw = 0.5;
     internal.onXRFrame(frame);
-    expect(internal.compose).not.toBeNull();
-    expect(internal.compose!.yaw).toBeCloseTo(0.5);
+    expect(internal.composer.current).not.toBeNull();
+    expect(internal.composer.current!.yaw).toBeCloseTo(0.5);
     expect(preview.rotation.y).toBeCloseTo(0.5);
     expect(postCalls()).toHaveLength(0);
 
@@ -260,13 +259,13 @@ describe('QuestApp.onXRFrame orchestration', () => {
     // thresholds -> hysteresis keeps the pinch alive, no commit yet.
     hand.setGap(0.03);
     internal.onXRFrame(frame);
-    expect(internal.compose).not.toBeNull();
+    expect(internal.composer.current).not.toBeNull();
     expect(postCalls()).toHaveLength(0);
 
     // Frame 4: fingers open past the release threshold -> pinch-end commits.
     hand.setGap(0.1);
     internal.onXRFrame(frame);
-    expect(internal.compose).toBeNull();
+    expect(internal.composer.current).toBeNull();
     expect(internal.rightPinchWas).toBe(false);
     expect(preview.parent).toBeNull();
     // submitPolyp hashes the owner token (async WebCrypto) before fetching.
@@ -274,6 +273,8 @@ describe('QuestApp.onXRFrame orchestration', () => {
     const posts = postCalls();
     expect(posts[0]!.url).toMatch(/\/api\/reef\/polyp$/);
     expect(posts[0]!.body).toMatchObject({ species: 'branching', colorKey: 'coral-pink', surface: 'quest', scale: 1 });
+    // Shown from the reply, without waiting for the feed.
+    await vi.waitFor(() => expect(internal.placed!.live.reef.hasPolyp(1)).toBe(true));
     // Position is the pinch point in reef-local space: world index tip minus
     // the anchor's world offset (ReefAnchor.update -> matrixWorld -> worldToLocal).
     const [px, py, pz] = posts[0]!.body.position as number[];
@@ -299,11 +300,11 @@ describe('QuestApp.onXRFrame orchestration', () => {
 
     hand.setGap(0.01);
     internal.onXRFrame(frame);
-    const preview = internal.compose!.preview;
+    const preview = internal.composer.current!.preview;
 
     hand.tracked = false;
     internal.onXRFrame(frame);
-    expect(internal.compose).toBeNull();
+    expect(internal.composer.current).toBeNull();
     expect(internal.rightPinchWas).toBe(false);
     expect(preview.parent).toBeNull();
 
@@ -311,13 +312,13 @@ describe('QuestApp.onXRFrame orchestration', () => {
     hand.setGap(0.1);
     internal.onXRFrame(frame);
     expect(postCalls()).toHaveLength(0);
-    expect(internal.compose).toBeNull();
+    expect(internal.composer.current).toBeNull();
 
     // Reappearing already pinched reads as a fresh pinch-start (rightPinchWas
     // was reset on loss), so a new compose opens instead of a commit or a no-op.
     hand.setGap(0.01);
     internal.onXRFrame(frame);
-    expect(internal.compose).not.toBeNull();
+    expect(internal.composer.current).not.toBeNull();
     expect(postCalls()).toHaveLength(0);
   });
 
@@ -329,12 +330,12 @@ describe('QuestApp.onXRFrame orchestration', () => {
 
     hand.setGap(0.01);
     internal.onXRFrame(frame);
-    expect(internal.compose).not.toBeNull();
+    expect(internal.composer.current).not.toBeNull();
 
     anchorTracked = false;
     internal.onXRFrame(frame);
     expect(app.state).toBe('tracking-lost');
-    expect(internal.compose).toBeNull();
+    expect(internal.composer.current).toBeNull();
 
     // Hand opens while the anchor is still lost: no commit against a stale pose.
     hand.setGap(0.1);
@@ -365,7 +366,7 @@ describe('QuestApp placement pinch', () => {
     internal.onXRFrame(makeFrame({ hand, createAnchor }));
     await vi.waitFor(() => expect(app.state).toBe('interactive'));
     const frameAt = (gap: number): void => { hand.setGap(gap); internal.onXRFrame(makeFrame({ hand })); };
-    const planting = (): unknown => (internal as unknown as { compose: unknown }).compose;
+    const planting = (): unknown => internal.composer.current;
     frameAt(0.01);
     expect(planting()).toBeNull();
     frameAt(0.1);
@@ -414,15 +415,15 @@ describe('QuestApp co-presence (#114)', () => {
     const hand = makeRightHand();
     hand.setGap(0.1);
     const { internal } = await bootToInteractive(hand);
-    const anchorChildren = internal.reefAnchor!.object3d.children.length;
+    const anchorChildren = internal.placed!.object3d.children.length;
     deliver(visitorFrame);
     for (let i = 0; i < 5; i++) {
       clock.mockReturnValue(1000 + i * 500);
       internal.onXRFrame(makeFrame({ hand }));
     }
     expect(sent).toEqual([]);
-    expect((internal as unknown as { visitors: unknown }).visitors).toBeNull();
-    expect(internal.reefAnchor!.object3d.children).toHaveLength(anchorChildren);
+    expect(internal.placed!.visitors).toBeNull();
+    expect(internal.placed!.object3d.children).toHaveLength(anchorChildren);
   });
 
   it('stops sending stale poses while the viewer is untracked but keeps expiring other visitors', async () => {
@@ -433,7 +434,7 @@ describe('QuestApp co-presence (#114)', () => {
     deliver(JSON.stringify({ type: 'hello', polypCount: 0, serverTime: 1, presence: true }));
     deliver(visitorFrame);
     internal.onXRFrame(makeFrame({ hand }));
-    const visitors = (internal as unknown as { visitors: { count(): number } }).visitors;
+    const visitors = internal.placed!.visitors!;
     expect(visitors.count()).toBe(1);
     expect(sent).toHaveLength(1);
 
@@ -476,11 +477,11 @@ describe('QuestApp co-presence (#114)', () => {
     internal.onXRFrame(makeFrame({ hand }));
     expect(sent).toHaveLength(2);
 
-    const visitors = (internal as unknown as { visitors: { count(): number; object3d: Object3D } }).visitors;
+    const visitors = internal.placed!.visitors!;
     deliver(visitorFrame);
     internal.onXRFrame(makeFrame({ hand }));
     expect(visitors.count()).toBe(1);
-    expect(visitors.object3d.parent).toBe(internal.reefAnchor!.object3d);
+    expect(visitors.object3d.parent).toBe(internal.placed!.object3d);
     expect(visitors.object3d.children[0]!.position.toArray()).toEqual([0.5, 1.2, 0.5]);
 
     // Stale after 2 s without frames: culled.
@@ -493,6 +494,7 @@ describe('QuestApp co-presence (#114)', () => {
     const end = session.addEventListener.mock.calls.find(([name]) => name === 'end')?.[1] as (() => void) | undefined;
     expect(end).toBeDefined();
     end!();
-    expect((internal as unknown as { visitors: unknown }).visitors).toBeNull();
+    expect(internal.placed).toBeNull();
+    expect(visitors.count()).toBe(0);
   });
 });
