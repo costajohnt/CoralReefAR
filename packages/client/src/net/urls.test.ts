@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { fetchReef, submitPolyp } from './api.js';
-import { OWNER_HEADER } from '@reef/shared';
-import { __resetOwnerForTests } from './owner.js';
 import { apiUrl, wsUrl } from './urls.js';
 import { defaultWsUrl } from './ws.js';
 import { defaultTreeWsUrl, fetchTree } from '../tree/api.js';
@@ -17,7 +15,7 @@ const polyp = {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
-  __resetOwnerForTests();
+  vi.restoreAllMocks();
   open('');
 });
 
@@ -51,18 +49,17 @@ describe('API and WebSocket URLs (#230)', () => {
     expect(apiUrl('/reef')).toBe('http://localhost:1/api/reef');
   });
 
-  test('a server named by ?api= never receives the token the real server knows', async () => {
-    const sent: Array<string | null> = [];
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-      sent.push(new Headers(init?.headers).get(OWNER_HEADER));
-      return new Response('{}');
-    }));
-    await submitPolyp(polyp);
-    __resetOwnerForTests({ keepMemoryId: true });
-    open('?api=https://other.example');
-    await submitPolyp(polyp);
-    expect(sent[0]).toMatch(/^[0-9a-f]{64}$/);
-    expect(sent[1]).toMatch(/^[0-9a-f]{64}$/);
-    expect(sent[1]).not.toBe(sent[0]);
+  test('a deployed site ignores ?api= unless it is this machine', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubEnv('DEV', false);
+    for (const hostile of [
+      'https://evil.example', 'http://localhost.evil.example', 'http://localhost@evil.example',
+      '//evil.example', 'javascript:alert(1)', 'ws://localhost:1', 'not a url',
+    ]) {
+      open(`?api=${encodeURIComponent(hostile)}`);
+      expect([apiUrl('/reef'), wsUrl('/ws')]).toEqual(['/api/reef', `ws://${window.location.host}/ws`]);
+    }
+    open('?api=http://127.0.0.1:8787/ignored');
+    expect(apiUrl('/reef')).toBe('http://127.0.0.1:8787/api/reef');
   });
 });
