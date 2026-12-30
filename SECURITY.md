@@ -22,8 +22,8 @@ Relevant threats for this project:
   whenever `ADMIN_TOKEN` is configured. With `NODE_ENV=production` the
   server refuses to start without a real one (empty, placeholder and
   under-32-character tokens are rejected). In development an empty token
-  leaves those tree routes open so the in-app Clear/Undo buttons work. Polyp creation is open by design and bounded by the rate
-  limits below.
+  leaves those tree routes open so the in-app Clear/Undo buttons work.
+  Polyp creation is open by design and bounded by the rate limits below.
 - **Rate-limit bypass**: the limits are off by default in code, for
   development, and on in `docker-compose.yml` and `fly.toml`:
   `RATE_LIMIT_MAX` per visitor (owner token), `RATE_LIMIT_IP_MAX` per
