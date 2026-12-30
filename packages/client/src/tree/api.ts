@@ -52,6 +52,7 @@ export async function submitTreePolyp(input: TreePolypInput): Promise<PublicTree
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(30_000),
   });
   await throwIfRoomError(r);
   if (!r.ok) {
