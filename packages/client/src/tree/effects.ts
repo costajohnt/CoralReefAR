@@ -34,6 +34,17 @@ export interface Effects {
 }
 
 export function createEffects(deps: EffectsDeps): Effects {
+  let latest = 0;
+  /**
+   * Call when sending a request. The result says whether the page still waits
+   * for that request: a reset may end the wait and another request may start,
+   * and a late answer must not settle that one.
+   */
+  const startWaiting = (kind: TreeState['kind']): (() => boolean) => {
+    const id = ++latest;
+    return () => id === latest && deps.current().kind === kind;
+  };
+
   return {
     apply(prev: TreeState, next: TreeState, action: TreeAction): void {
       // However a submit ends, the buttons come back.
@@ -99,12 +110,7 @@ export function createEffects(deps: EffectsDeps): Effects {
       // Grow: placing → submitting. Fire the POST and wire its resolution.
       if (prev.kind === 'placing' && next.kind === 'submitting') {
         deps.picker.setSubmitting(true);
-        // A reset may end this submit and the visitor may start another; a late
-        // answer must not settle that one.
-        const stillWaiting = (): boolean => {
-          const s = deps.current();
-          return s.kind === 'submitting' && s.seed === next.seed;
-        };
+        const stillWaiting = startWaiting('submitting');
         submitTreePolyp(
           {
             variant: next.picker.variant,
@@ -145,12 +151,14 @@ export function createEffects(deps: EffectsDeps): Effects {
       // Undo clicked: idle → undoing. Fire DELETE and wire resolution.
       if (prev.kind === 'idle' && next.kind === 'undoing') {
         deps.hintEl.textContent = 'Undoing…';
+        const stillWaiting = startWaiting('undoing');
         deleteTreePolyp(next.polypId).then(
           () => {
             deps.remove(next.polypId);
-            deps.dispatch({ type: 'UNDO_RESOLVED' });
+            if (stillWaiting()) deps.dispatch({ type: 'UNDO_RESOLVED' });
           },
           (err: unknown) => {
+            if (!stillWaiting()) return;
             const msg = err instanceof Error ? err.message : String(err);
             deps.hintEl.textContent = `Undo failed: ${msg}`;
             deps.dispatch({ type: 'UNDO_REJECTED', error: msg });
@@ -175,12 +183,14 @@ export function createEffects(deps: EffectsDeps): Effects {
         deps.placement.reset();
         deps.picker.setCommittable(false);
         deps.hintEl.textContent = 'Clearing…';
+        const stillWaiting = startWaiting('resetting');
         resetTree().then(
           ({ polyps }) => {
             deps.reset(polyps);
-            deps.dispatch({ type: 'RESET_RESOLVED' });
+            if (stillWaiting()) deps.dispatch({ type: 'RESET_RESOLVED' });
           },
           (err: unknown) => {
+            if (!stillWaiting()) return;
             const msg = err instanceof Error ? err.message : String(err);
             deps.hintEl.textContent = `Clear failed: ${msg}`;
             deps.dispatch({ type: 'RESET_REJECTED', error: msg });
@@ -210,8 +220,8 @@ export function createEffects(deps: EffectsDeps): Effects {
       // TREE_RESET_EXTERNAL: any → idle. The session has already cleared the
       // tree; here we just drop any pending ghost and unwind submit UI.
       //
-      // Four cases depending on `prev.kind`:
-      //   - placing/submitting: a remote user reset while we were interacting.
+      // Cases depending on `prev.kind`:
+      //   - placing/submitting/undoing: a remote user reset while we were interacting.
       //   - resetting: our own local clear — the server's tree_reset echo
       //     arrived before our HTTP resolve. Success hint.
       //   - idle: nothing to do (no ghost, no UI to unwind).
@@ -223,6 +233,8 @@ export function createEffects(deps: EffectsDeps): Effects {
         } else if (prev.kind === 'submitting') {
           deps.placement.reset();
           deps.picker.setCommittable(false);
+          deps.hintEl.textContent = 'Tree was reset by another user.';
+        } else if (prev.kind === 'undoing') {
           deps.hintEl.textContent = 'Tree was reset by another user.';
         } else if (prev.kind === 'resetting') {
           deps.hintEl.textContent = `Cleared. ${deps.verb} a glowing dot to start growing.`;

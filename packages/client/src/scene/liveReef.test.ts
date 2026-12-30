@@ -121,6 +121,22 @@ describe('LiveReef', () => {
     expect(ids(l)).toEqual([1, 3]);
   });
 
+  test('an old first answer does not take away a coral planted meanwhile', async () => {
+    const onRemoved = vi.fn();
+    const l = new LiveReef({ onRemoved });
+    live.push(l);
+    let release!: () => void;
+    holdFetch = new Promise((r) => { release = r; });
+    const loading = l.start(); // this answer will lack 3
+    l.addPolyp(coral(3));
+    sockets[0]!.deliver(hello('v2'));
+    server = { polyps: [coral(1), coral(2), coral(3)], version: 'v2' };
+    release();
+    await loading;
+    expect(ids(l)).toEqual([1, 2, 3]);
+    expect(onRemoved).not.toHaveBeenCalled();
+  });
+
   test('stopping between batches ends the load', async () => {
     server.polyps = [1, 2, 3, 4, 5].map(coral);
     const onLoaded = vi.fn();

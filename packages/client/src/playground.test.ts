@@ -82,6 +82,26 @@ describe('playground planting (#243)', () => {
     expect(el<HTMLButtonElement>('growBtn').disabled).toBe(false);
   });
 
+  test('a load that works at last brings back the hint the error replaced', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.resetModules();
+    vi.useFakeTimers();
+    try {
+      net.fetchReef.mockRejectedValueOnce(new Error('500')).mockRejectedValueOnce(new Error('500'));
+      await import('./playground.js');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(el('hint').textContent).toMatch(/^Could not load/);
+      el('gl').dispatchEvent(new MouseEvent('click', { clientX: 10, clientY: 10 }));
+      expect(el('hint').textContent).toMatch(/^Happy with it/);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(el('hint').textContent).toMatch(/^Could not load/);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(el('hint').textContent).toMatch(/^Happy with it/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('a failed Grow can be tried again', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     net.submitPolyp.mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce(polyp(2));
