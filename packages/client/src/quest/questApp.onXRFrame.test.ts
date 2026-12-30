@@ -206,7 +206,7 @@ describe('QuestApp.onXRFrame orchestration', () => {
     await vi.waitFor(() => expect(app.state).toBe('interactive'));
     expect(internal.placed).not.toBeNull();
     expect(internal.scene.children).toContain(internal.placed!.object3d);
-    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/reef$/));
+    expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/\/api\/reef$/), expect.anything());
 
     // Second frame: nothing left to promote, anchor pose is applied instead.
     internal.onXRFrame(frame);

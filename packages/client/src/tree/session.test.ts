@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { PerspectiveCamera, Vector2 } from 'three';
+import { PerspectiveCamera, Vector2, Vector3 } from 'three';
 import type { PublicTreePolyp, TreeServerMessage } from '@reef/shared';
 import treeHtml from '../../tree.html?raw';
 import { TreeSession } from './session.js';
@@ -53,9 +53,10 @@ function clickDot(parentId: number): number {
   const slot = session.reef.getAvailableAttachPoints().find((p) => p.parentId === parentId)!;
   const camera = new PerspectiveCamera(50, 1, 0.0001, 20);
   // From outside the dot's 18 mm hit sphere, along the direction it faces.
-  camera.position.copy(slot.worldPos).addScaledVector(slot.worldNormal, 0.03);
-  camera.lookAt(slot.worldPos);
-  session.reef.anchor.updateMatrixWorld(true);
+  const { anchor } = session.reef;
+  anchor.updateMatrixWorld(true);
+  camera.position.copy(anchor.localToWorld(slot.worldPos.clone().addScaledVector(slot.worldNormal, 0.03)));
+  camera.lookAt(anchor.localToWorld(slot.worldPos.clone()));
   camera.updateMatrixWorld(true);
   // Whether the pieces would touch depends on random shapes; not tested here.
   vi.spyOn(session.reef, 'allWorldBoxes').mockImplementation(function* () { /* none */ });
@@ -90,12 +91,76 @@ describe('TreeSession', () => {
     await settle();
     expect(ids()).toEqual([1, 2, 9]);
 
+    server = { polyps: [piece(1), piece(2, 1, 0), piece(9, 1, attachIndex)], version: 'v3' };
+    holdFetch = new Promise((r) => { release = r; });
+    sockets[0]!.deliver({ type: 'tree_hello', polypCount: 3, serverTime: 0, version: 'v4' });
     replies['DELETE /api/tree/polyp/9'] = () => ({});
     expect(el<HTMLButtonElement>('undoBtn').disabled).toBe(false);
     el<HTMLButtonElement>('undoBtn').click();
     await settle();
     expect(ids()).toEqual([1, 2]);
+    server = { polyps: [piece(1), piece(2, 1, 0), piece(9, 1, attachIndex)], version: 'v4' };
+    release();
+    await settle();
+    expect(ids()).toEqual([1, 2]);
     expect(el<HTMLButtonElement>('undoBtn').disabled).toBe(true);
+  });
+
+  test('after a failed Grow the hint says why and Grow works again', async () => {
+    const attachIndex = clickDot(1);
+    replies['POST /api/tree/polyp'] = () => { throw new Error('offline'); };
+    el<HTMLButtonElement>('growBtn').click();
+    await settle();
+    expect(el('hint').textContent).toMatch(/^Grow failed:/);
+    expect(el<HTMLButtonElement>('growBtn').disabled).toBe(false);
+    expect(el('growBtn').textContent).toBe('Grow it');
+    replies['POST /api/tree/polyp'] = () => piece(9, 1, attachIndex);
+    el<HTMLButtonElement>('growBtn').click();
+    await settle();
+    expect(ids()).toEqual([1, 2, 9]);
+  });
+
+  test('a failed Grow whose spot was taken meanwhile asks for another', async () => {
+    const attachIndex = clickDot(1);
+    replies['POST /api/tree/polyp'] = () => { throw new Error('taken'); };
+    el<HTMLButtonElement>('growBtn').click();
+    sockets[0]!.deliver({ type: 'tree_polyp_added', polyp: piece(5, 1, attachIndex) });
+    await settle();
+    expect(session.state.kind).toBe('idle');
+    expect(el('hint').textContent).toMatch(/That spot is gone/);
+  });
+
+  test('Clear during a Grow leaves the buttons working', async () => {
+    clickDot(1);
+    replies['POST /api/tree/polyp'] = () => { throw new Error('gone'); };
+    replies['POST /api/tree/reset'] = () => ({ polyps: [piece(10)] });
+    el<HTMLButtonElement>('growBtn').click();
+    el<HTMLButtonElement>('clearBtn').click();
+    await settle();
+    expect(ids()).toEqual([10]); // from the answer alone
+    expect(el('hint').textContent).toMatch(/^Cleared/);
+    clickDot(10);
+    expect(el<HTMLButtonElement>('growBtn').disabled).toBe(false);
+  });
+
+  test('a late Clear answer does not bring back a tree that was cleared again', async () => {
+    replies['POST /api/tree/reset'] = () => ({ polyps: [piece(10)] });
+    el<HTMLButtonElement>('clearBtn').click();
+    sockets[0]!.deliver({ type: 'tree_reset' });
+    sockets[0]!.deliver({ type: 'tree_polyp_added', polyp: piece(12) });
+    await settle();
+    expect(ids()).toEqual([12]);
+  });
+
+  test('dots and preview move with the anchor, as on the AR page', () => {
+    session.reef.anchor.position.set(1, 2, 3);
+    session.reef.anchor.scale.setScalar(5);
+    clickDot(1);
+    const ghost = session.placement.ghostAnchor.children[0]!;
+    const { parentId, attachIndex } = session.state as { parentId: number; attachIndex: number };
+    const spot = session.reef.getAvailableAttachPoints().find((p) => p.parentId === parentId && p.index === attachIndex)!;
+    const expected = session.reef.anchor.localToWorld(spot.worldPos.clone());
+    expect(ghost.getWorldPosition(new Vector3()).distanceTo(expected)).toBeLessThan(1e-4);
   });
 
   test('a preview goes away when someone else takes its spot', () => {

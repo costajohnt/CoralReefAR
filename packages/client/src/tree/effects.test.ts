@@ -20,7 +20,7 @@ function setup() {
   const effects = createEffects({
     placement: { showGhost: () => ({}), reset: vi.fn(), rotateGhost: vi.fn() },
     picker: { setCommittable: vi.fn(), setSubmitting: vi.fn() },
-    hintEl, dispatch, add, remove, reset, verb: 'Tap',
+    current: () => state, hintEl, dispatch, add, remove, reset, verb: 'Tap',
   } as unknown as EffectsDeps);
   return { dispatch, hintEl, add, remove, reset, kind: () => state.kind };
 }

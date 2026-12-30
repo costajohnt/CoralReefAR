@@ -125,28 +125,33 @@ test('POST /api/reef/polyp: crossing a window boundary does not reset the count'
   // Regression for the salt-rotation double-dip: a device that plants in one
   // window must still be counted in the next, so it can't replant by waiting
   // for the boundary.
+  // Only a plant without an owner token is counted by device, and only the
+  // Quest limit lets one through while a limit is on.
   const savedMax = config.rateLimitMax;
+  const savedQuestMax = config.questRateLimitMax;
   const savedWindow = config.rateLimitWindowMs;
   const realNow = Date.now;
-  config.rateLimitMax = 1;
+  config.rateLimitMax = 0;
+  config.questRateLimitMax = 1;
   config.rateLimitWindowMs = 1000;
   try {
     const { app } = buildApp();
-    // No owner token: this is about the device hash, whose salt rotates.
-    const device = { 'user-agent': 'one-device' };
+    const device = { 'user-agent': QUEST_UA };
+    const payload = { ...valid, surface: 'quest' };
     // Plant in bucket 10000.
     Date.now = () => 10_000_400;
-    const first = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: device, payload: valid });
+    const first = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: device, payload });
     assert.equal(first.statusCode, 201);
     // One window later (bucket 10001): the salt rotated, but the device's prior
     // polyp is still within the sliding window and must still count → 429.
     Date.now = () => 10_001_400;
-    const second = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: device, payload: valid });
+    const second = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: device, payload });
     assert.equal(second.statusCode, 429);
     await app.close();
   } finally {
     Date.now = realNow;
     config.rateLimitMax = savedMax;
+    config.questRateLimitMax = savedQuestMax;
     config.rateLimitWindowMs = savedWindow;
   }
 });

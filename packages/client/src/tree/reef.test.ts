@@ -68,8 +68,8 @@ describe('TreeReef', () => {
     const childMesh = reef.getPiece(2)!;
     expect(childMesh).toBeInstanceOf(Mesh);
 
-    // Child's world position (mesh origin after applyMatrix4) should be at attach point
-    // We verify by checking the child appears in the scene and the slot is now claimed
+    // The child starts at the attach point, so its box touches it, and the slot is claimed.
+    expect(reef.getPieceEntry(2)!.worldBox.distanceToPoint(attachPoint0.worldPos)).toBeLessThan(1e-3);
     const pointsAfterChild = reef.getAvailableAttachPoints().filter((p) => p.parentId === 1 && p.index === 0);
     expect(pointsAfterChild).toHaveLength(0); // slot 0 is claimed
   });

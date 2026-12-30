@@ -80,14 +80,14 @@ test('every per-IP limit uses the resolved address: visitors on Fly do not share
   const piece = (attachIndex: number) => ({
     variant: 'forked', seed: 1, colorKey: 'neon-cyan', parentId: polyps[0]!.id, attachIndex,
   });
-  const none = (_: number): undefined => undefined;
+  const none = (): undefined => undefined;
   try {
     for (const [method, url, body, ok] of [
       ['GET', '/api/reef', none, 200],
       ['POST', '/api/reef/polyp/1/undo', none, 400], // past the limiter, no owner token
-      ['POST', '/api/reef/polyp', (_: number) => polyp, 201],
+      ['POST', '/api/reef/polyp', () => polyp, 201],
       ['POST', '/api/tree/polyp', piece, 200],
-    ] as const) {
+    ] as Array<['GET' | 'POST', string, (attachIndex: number) => object | undefined, number]>) {
       assert.equal(await as('203.0.113.1', method, url, body(0)), ok, url);
       assert.equal(await as('203.0.113.2', method, url, body(1)), ok, `${url}: second visitor`);
       assert.equal(await as('203.0.113.1', method, url, body(2)), 429, `${url}: first visitor again`);

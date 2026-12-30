@@ -348,7 +348,7 @@ export function emitFrustum(
   // Compute a per-ring radial scale once so an entire ring expands/contracts
   // together. Reads as a "rib" or "pinch" along the branch. Endpoint rings
   // are left unperturbed so child pieces attach cleanly at the tip.
-  const ringScales = new Array<number>(rings).fill(1);
+  const ringScales = Array.from({ length: rings }, () => 1);
   if (rand && ridgeAmp > 0) {
     for (let k = 1; k < rings - 1; k++) {
       ringScales[k] = 1 + (rand() - 0.5) * 2 * ridgeAmp;
