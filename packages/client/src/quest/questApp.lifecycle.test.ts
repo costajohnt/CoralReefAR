@@ -421,13 +421,17 @@ describe('QuestApp initial load (#237)', () => {
     await expectFreshEntryWorks(app);
   });
 
-  it('a coral that fails to build mid-load ends in error, not a dead frame loop', async () => {
+  it('a coral that fails to build mid-load is left out, and the rest of the reef still loads', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { app, s } = await startLoading(range(20).map(coral));
     expect(app.state).toBe('loading');
     vi.mocked(generatePolyp).mockImplementationOnce(() => { throw new Error('bad coral'); });
-    expect(() => frame(app)).not.toThrow();
-    await settle();
-    expect(app.state).toBe('error');
+    for (let i = 0; i < 20; i++) {
+      frame(app);
+      await settle();
+    }
+    expect(app.state).toBe('interactive');
+    expect(error).toHaveBeenCalledWith(expect.stringMatching(/could not build coral/), expect.any(Error));
     s.exit();
     await expectFreshEntryWorks(app);
   });
