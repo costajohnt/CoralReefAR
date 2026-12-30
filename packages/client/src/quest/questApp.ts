@@ -478,18 +478,18 @@ export class QuestApp {
       else this.trackingRestored();
     }
 
-    this.captureHeadPose(frame);
-    this.updatePresence();
+    const hasViewerPose = this.captureHeadPose(frame);
+    this.updatePresence(hasViewerPose);
     this.updatePalettePose(frame);
     this.updateOverlayPose();
     this.handleRightHandInteraction(frame);
     this.renderer.render(this.scene, this.camera);
   }
 
-  private captureHeadPose(frame: XRFrame): void {
-    if (!this.referenceSpace) return;
+  private captureHeadPose(frame: XRFrame): boolean {
+    if (!this.referenceSpace) return false;
     const viewerPose = frame.getViewerPose(this.referenceSpace);
-    if (!viewerPose) return;
+    if (!viewerPose) return false;
     const t = viewerPose.transform;
     if (!this.lastHeadPosition) this.lastHeadPosition = new Vector3();
     this.lastHeadPosition.set(t.position.x, t.position.y, t.position.z);
@@ -502,6 +502,7 @@ export class QuestApp {
     this.lastHeadForward
       .set(0, 0, -1)
       .applyQuaternion(this._scratchQuat.set(q.x, q.y, q.z, q.w));
+    return true;
   }
 
   /**
@@ -509,12 +510,13 @@ export class QuestApp {
    * head pose in reef-local coordinates (so every headset can place it against
    * its own anchor) at most every PRESENCE_INTERVAL_MS while interactive.
    */
-  private updatePresence(): void {
+  private updatePresence(hasViewerPose: boolean): void {
     if (!this.visitors) return;
     const now = performance.now();
     this.visitors.update(now);
     if (this._state !== 'interactive' || !this.reefAnchor || !this.lastHeadPosition || !this.socket) return;
-    if (!this.presenceRelayed) return;
+    // A cached pose can still place the UI, but mustn't refresh the server TTL.
+    if (!hasViewerPose || !this.presenceRelayed) return;
     if (now - this.lastPresenceSentAt < PRESENCE_INTERVAL_MS) return;
     const anchor = this.reefAnchor.object3d;
     anchor.updateMatrixWorld();
