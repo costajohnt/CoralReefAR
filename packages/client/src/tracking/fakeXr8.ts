@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 
 export interface BridgeModule {
   name?: string;
@@ -11,11 +11,26 @@ export interface BridgeModule {
   onRender(): void;
 }
 
+export interface FakeXr8 {
+  xr8: {
+    XrController: { configure: Mock; pipelineModule: () => string; updateCameraProjectionMatrix: Mock };
+    XrDevice: { isDeviceBrowserCompatible: Mock };
+    GlTextureRenderer: { pipelineModule: () => string };
+    addCameraPipelineModules: Mock;
+    clearCameraPipelineModules: Mock;
+    run: Mock;
+    stop: Mock;
+  };
+  bridge: () => BridgeModule;
+  order: () => Array<string | undefined>;
+  emit: (event: string, detail: unknown) => void;
+}
+
 /**
  * Test stand-in for the 8th Wall global. It has no Threejs entry on purpose:
  * the real one throws because this app has no global THREE.
  */
-export function installFakeXr8(cameraStatus = 'hasVideo') {
+export function installFakeXr8(cameraStatus = 'hasVideo'): FakeXr8 {
   let modules: Array<BridgeModule | string> = [];
   const bridge = (): BridgeModule => modules.find(
     (m): m is BridgeModule => typeof m !== 'string' && m.name === 'reef-bridge',
