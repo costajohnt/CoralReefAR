@@ -2,7 +2,7 @@ import {
   DoubleSide, Group, Mesh, MeshBasicMaterial, Object3D, RingGeometry, Vector3,
 } from 'three';
 import type { PublicPolyp, SimDelta } from '@reef/shared';
-import { generatePolyp } from '@reef/generator';
+import { generatePolyp, type TipNode } from '@reef/generator';
 import { polypMesh } from './meshAdapter.js';
 import { applySimDecoration } from './simDecor.js';
 import { disposeTree } from './dispose.js';
@@ -87,14 +87,23 @@ export class Reef {
     return this.polypsById.has(id);
   }
 
+  /**
+   * Where new growth can attach to a polyp, in its local space. Empty for
+   * species without tips and for ids that aren't in the reef.
+   */
+  tips(id: number): readonly TipNode[] {
+    return (this.polypsById.get(id)?.userData.tips as TipNode[] | undefined) ?? [];
+  }
+
   addPolyp(p: PublicPolyp, animateGrowth = false): void {
     if (this.polypsById.has(p.id)) return;
-    const { mesh } = generatePolyp({ species: p.species, seed: p.seed, colorKey: p.colorKey });
+    const { mesh, tips } = generatePolyp({ species: p.species, seed: p.seed, colorKey: p.colorKey });
     const node = polypMesh(mesh);
     node.position.fromArray(p.position as unknown as number[]);
     node.quaternion.fromArray(p.orientation as unknown as number[]);
     node.scale.setScalar(animateGrowth ? 0.001 : p.scale);
     node.userData.polyp = p;
+    node.userData.tips = tips;
     node.userData.targetScale = p.scale;
     node.userData.createdClient = performance.now();
     this.anchor.add(node);
