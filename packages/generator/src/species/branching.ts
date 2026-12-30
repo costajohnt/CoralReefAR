@@ -211,6 +211,6 @@ function emitSegment(
     const b = baseIdx + i * 2 + 1;
     const c = baseIdx + ((i + 1) % sides) * 2;
     const d = baseIdx + ((i + 1) % sides) * 2 + 1;
-    indices.push(a, b, d, a, d, c);
+    indices.push(a, d, b, a, c, d);
   }
 }

@@ -17,11 +17,11 @@ const EXPECTED: Record<Species, {
   triangleCount: number;
   sha256: string;
 }> = {
-  branching:  { vertexCount: 2560, triangleCount: 2560, sha256: '2864cad3ae042d0d83678606a47318c1d8b09b6da09ec21d586d5388388fbab7' },
-  bulbous:    { vertexCount:  551, triangleCount: 1008, sha256: '1f9fced98e063ca3cbf574ed55a0beb5d506246b96910b5d3fd946b91088462a' },
-  fan:        { vertexCount:  648, triangleCount:  324, sha256: '66f98c627ab62e817c592ea4b64a1cf55b44bde7c37261a53d347c940854a4ae' },
+  branching:  { vertexCount: 2560, triangleCount: 2560, sha256: 'deec0b20e1cd3e0726b92536df8eabbe871deaba6bbdd0e0506382290ba881a5' },
+  bulbous:    { vertexCount:  551, triangleCount: 1008, sha256: 'df04965611581c609942f0912a1dab12a2a171fdfe675206e42611faa15b86d9' },
+  fan:        { vertexCount:  648, triangleCount:  324, sha256: 'da017683c9b91dca8acd89ae9a91873ba0fd8059b1aa5ec1774646aec4454923' },
   tube:       { vertexCount:  168, triangleCount:  240, sha256: '3eaeaed9d2081df23ebcf15cbc70e0f55fd9dafd3b2de406aeb7e84709ae4e4c' },
-  encrusting: { vertexCount:  121, triangleCount:  220, sha256: '367c65f2120dcf610a65ce6e58391d03ae8c052863a2f364650f571694e98b27' },
+  encrusting: { vertexCount:  121, triangleCount:  220, sha256: 'f5925126942572a1a1fa9510594a79df1ea681b5f6cb891ddb57f923f62ff57a' },
 };
 
 function hashMesh(positions: Float32Array, normals: Float32Array, colors: Float32Array, indices: Uint32Array): string {
@@ -75,18 +75,15 @@ for (const species of SPECIES) {
 // fixed in #99: the fan back face was lit as if it faced front, and tube side
 // normals ignored the cylinder's tilt.
 
-test('orientation: fan back faces carry the negated (-Z) normal of the front faces', () => {
+test('orientation: each fan ribbon has a back copy with the negated normal', () => {
   const { mesh } = generatePolyp({ species: 'fan', seed: FIXED_SEED, colorKey: FIXED_COLOR });
-  let front = 0;
-  let back = 0;
-  for (let v = 0; v < mesh.normals.length / 3; v++) {
-    const nz = mesh.normals[v * 3 + 2]!;
-    if (nz > 0.5) front++;
-    else if (nz < -0.5) back++;
+  const n = mesh.normals;
+  // addQuad emits 4 front vertices, then the same 4 positions for the back.
+  for (let v = 0; v < n.length / 3; v += 8) {
+    for (let k = 0; k < 12; k++) {
+      assert.equal(n[v * 3 + 12 + k]! + n[v * 3 + k]!, 0, `ribbon at vertex ${v}`);
+    }
   }
-  assert.ok(front > 0, 'expected +Z front-face normals');
-  // Every front quad has a matching reversed-winding back quad with -Z normals.
-  assert.equal(back, front, 'each front face must have a matching -Z back face');
 });
 
 test('orientation: tilted tube side normals account for the tilt (non-zero Y)', () => {

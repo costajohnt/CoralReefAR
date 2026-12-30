@@ -1,37 +1,7 @@
 import { Group, Object3D, Quaternion, Vector3 } from 'three';
-import { generatePolyp, type TipNode } from '@reef/generator';
+import type { TipNode } from '@reef/generator';
 import type { PublicPolyp } from '@reef/shared';
 import { createTipHotspot } from './ui/tipNodeHotspot.js';
-
-/**
- * Memoize tip extraction by the polyp's deterministic identity
- * (species + seed + colorKey). HotspotLayer + Reef both call
- * generatePolyp for every polyp; without the cache the L-system runs
- * twice per polyp on initial load. Cache size is bounded by the reef
- * polyp count, which is the same bound the Reef itself has.
- */
-const tipCache = new Map<string, TipNode[]>();
-
-function tipCacheKey(species: string, seed: number, colorKey: string): string {
-  return `${species}\u0000${seed}\u0000${colorKey}`;
-}
-
-export function getTipsCached(polyp: PublicPolyp): TipNode[] {
-  const key = tipCacheKey(polyp.species, polyp.seed, polyp.colorKey);
-  const cached = tipCache.get(key);
-  if (cached) return cached;
-  const { tips } = generatePolyp({
-    species: polyp.species, seed: polyp.seed, colorKey: polyp.colorKey,
-  });
-  const out = tips ?? [];
-  tipCache.set(key, out);
-  return out;
-}
-
-/** Test-only — drop the cache to keep tests isolated. */
-export function _resetTipCacheForTest(): void {
-  tipCache.clear();
-}
 
 /**
  * Quest-only layer that mirrors the live Reef and parents a small set of
@@ -66,9 +36,9 @@ export class HotspotLayer {
     return { polypId: Math.floor(hotspotId / 16), tipIdx: hotspotId % 16 };
   }
 
-  addPolyp(polyp: PublicPolyp): void {
+  /** `tips` come from the Reef, which generated the polyp (see Reef.tips). */
+  addPolyp(polyp: PublicPolyp, tips: readonly TipNode[]): void {
     if (this.byPolypId.has(polyp.id)) return;
-    const tips = getTipsCached(polyp);
     if (tips.length === 0) {
       // Nothing to attach; still register an empty group so removePolyp
       // remains a symmetric operation.

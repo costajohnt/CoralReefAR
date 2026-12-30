@@ -8,10 +8,11 @@ import {
   type Mesh,
   type Object3D,
 } from 'three';
-import { PRESENCE_INTERVAL_MS, type ServerMessage, type Species } from '@reef/shared';
+import { PRESENCE_INTERVAL_MS, type ServerMessage, type SimDelta, type Species } from '@reef/shared';
 import { generatePolyp } from '@reef/generator';
 import { polypMesh } from '../scene/meshAdapter.js';
 import { Reef } from '../scene/reef.js';
+import { installLights } from '../scene/lighting.js';
 import { disposeTree } from '../scene/dispose.js';
 import { installSway } from '../scene/currentSway.js';
 import { EcosystemView } from '../sim/ecosystemView.js';
@@ -60,6 +61,13 @@ export interface QuestAppUi {
   button: HTMLButtonElement;
   status: HTMLDivElement;
 }
+
+/**
+ * Corals built per XR frame during the initial load. One branching coral is a
+ * few thousand vertices of generated geometry, so a whole reef in one go
+ * would freeze the headset's view (#237). Not yet measured on a headset.
+ */
+const LOAD_BATCH = 2;
 
 /**
  * QuestApp owns the WebXR session lifecycle and a coarse state machine,
@@ -135,8 +143,13 @@ export class QuestApp {
   private readonly _scratchIndex = new Vector3();
   /** Tracked id for the 3s transient-error fade-out timer. */
   private transientErrorTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Resolvers for nextFrame(), run by the next XR frame or the session's end. */
+  private frameWaiters: Array<() => void> = [];
 
   constructor(private readonly ui: QuestAppUi) {
+    // On the scene, not the anchor: the light must not turn with the reef, and
+    // it stays in place across sessions and reef moves.
+    installLights(this.scene);
     this.palette.onShapeSelect((s) => { this.selectedSpecies = s; });
     this.palette.onColorSelect((c) => { this.selectedColorKey = c; });
     this.palette.onMoveReef(() => this.moveReef());
@@ -154,25 +167,54 @@ export class QuestApp {
     return this._state;
   }
 
+  /**
+   * True while `session` is the one the user is in. Every async step captures
+   * its session and checks this after each await, before touching any state:
+   * by then the user may have left, or left and entered again (#225).
+   */
+  private isCurrent(session: XRSession): boolean {
+    return this.session === session;
+  }
+
+  /** Resolves after the next XR frame, or when the session ends. */
+  private nextFrame(): Promise<void> {
+    return new Promise((resolve) => { this.frameWaiters.push(resolve); });
+  }
+
+  private releaseFrameWaiters(): void {
+    if (this.frameWaiters.length === 0) return;
+    const waiters = this.frameWaiters;
+    this.frameWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
+
   async start(): Promise<void> {
-    if (this._state !== 'idle') return;
+    // A failed start leaves `error` with no session; that may be retried.
+    // `error` inside a live session is left by exiting MR.
+    const canStart = this._state === 'idle' || (this._state === 'error' && !this.session);
+    if (!canStart) return;
     this.setState('xr-starting');
-    let sessionToCleanup: XRSession | null = null;
+    let session: XRSession | null = null;
     try {
-      const session = await navigator.xr!.requestSession('immersive-ar', {
+      session = await navigator.xr!.requestSession('immersive-ar', {
         requiredFeatures: ['hand-tracking', 'anchors'],
         optionalFeatures: ['local-floor'],
       });
-      sessionToCleanup = session;
+      const started = session;
+      this.session = started;
       // Register 'end' listener BEFORE any later step can throw — if
       // requestReferenceSpace or renderer setup fails, we still want the
       // session's own end signal to drive cleanup if the runtime sends
-      // one. The cleanup catch below covers the case where it doesn't.
-      session.addEventListener('end', () => this.handleSessionEnd());
-      this.session = session;
-      this.referenceSpace = await session.requestReferenceSpace('local-floor').catch(() =>
-        session.requestReferenceSpace('local'),
+      // one. The cleanup catch below covers the case where it doesn't, and
+      // a late `end` from that session must not tear down the next one.
+      started.addEventListener('end', () => {
+        if (this.isCurrent(started)) this.handleSessionEnd();
+      });
+      const referenceSpace = await started.requestReferenceSpace('local-floor').catch(() =>
+        started.requestReferenceSpace('local'),
       );
+      if (!this.isCurrent(started)) return;
+      this.referenceSpace = referenceSpace;
 
       // happy-dom (test env) has no WebGL2; only set up the renderer when
       // a real graphics context is available. This keeps state-machine
@@ -189,7 +231,12 @@ export class QuestApp {
           try {
             renderer = new WebGLRenderer({ canvas, context: gl });
             renderer.xr.enabled = true;
-            await renderer.xr.setSession(session);
+            await renderer.xr.setSession(started);
+            if (!this.isCurrent(started)) {
+              renderer.dispose();
+              canvas.remove();
+              return;
+            }
             this.renderer = renderer;
             this.scene.add(this.palette.object3d);
             this.scene.add(this.overlay.object3d);
@@ -207,7 +254,7 @@ export class QuestApp {
         }
       }
 
-      session.addEventListener('selectstart', (ev) => {
+      started.addEventListener('selectstart', (ev) => {
         this.handleSelectStart(ev as XRInputSourceEvent);
       });
 
@@ -217,7 +264,7 @@ export class QuestApp {
       // in onXRFrame) keeps us from setting a "Restoring..." status that
       // would otherwise stick when there's no way to actually restore.
       if (this.persist) {
-        const restoreAPI = (session as XRSession & PersistentAnchorSession)
+        const restoreAPI = (started as XRSession & PersistentAnchorSession)
           .restorePersistentAnchor;
         const saved = loadAnchorHandle();
         if (restoreAPI && saved) this.pendingRestoreHandle = saved;
@@ -228,49 +275,85 @@ export class QuestApp {
         ? 'Restoring the reef in its last location…'
         : 'Pinch a spot on your floor to plant the reef.';
     } catch (err) {
-      this.setState('error');
-      this.ui.status.textContent = `Failed to enter MR: ${(err as Error).message}`;
-      // Don't leak a session that was opened but failed during setup.
+      // The user left during setup; handleSessionEnd already cleaned up.
+      if (session && !this.isCurrent(session)) return;
+      // Don't leak a session that was opened but failed during setup. Tear
+      // down here, not on its `end` event, which may never come.
       // session.end() is async and might itself reject; ignore that —
       // the user is already in the error state and there's nothing
       // useful to do with another error here.
-      if (sessionToCleanup) {
-        sessionToCleanup.end().catch(() => undefined);
+      if (session) {
+        this.handleSessionEnd();
+        session.end().catch(() => undefined);
       }
+      this.setState('error');
+      this.ui.status.textContent = `Failed to enter MR: ${(err as Error).message}`;
     }
   }
 
   /**
-   * Take a restored XRAnchor (from restorePersistentAnchor) and turn it
-   * into a live reef. Mirrors the success path of createAnchor.then but
-   * without the persistence write — we're restoring, not creating.
+   * Turn an XRAnchor, newly created or restored, into a live reef.
    */
-  private async adoptRestoredAnchor(anchor: XRAnchor): Promise<void> {
-    // Guard against the session ending while restorePersistentAnchor was
-    // in flight. If it did, we'd be building a zombie reef on a dead
-    // session — releasing the anchor and bailing is the safe path.
-    if (!this.session) {
+  private async adoptAnchor(anchor: XRAnchor, session: XRSession, isNew: boolean): Promise<void> {
+    // The session may have ended while the anchor was in flight. Without this
+    // check we'd build a zombie reef + open a WebSocket on a dead session.
+    if (!this.isCurrent(session)) {
       anchor.delete();
       return;
     }
     this.reefAnchor = new ReefAnchor(anchor);
     this.scene.add(this.reefAnchor.object3d);
+    if (isNew && this.persist) {
+      await this.saveForNextSession(anchor, session);
+      if (!this.isCurrent(session)) return;
+    }
     try {
-      await this.loadReef();
+      await this.loadReef(session);
     } catch (loadErr) {
+      if (!this.isCurrent(session)) return;
       this.tearDownPartialReefSetup();
       this.setState('error');
       this.ui.status.textContent = `Could not load reef: ${(loadErr as Error).message}`;
       return;
     }
-    // The session may have ended during loadReef too; re-check before
-    // surfacing the interactive state.
-    if (!this.session) {
-      this.tearDownPartialReefSetup();
-      return;
-    }
+    // Re-check after the async loadReef. handleSessionEnd has already
+    // released everything it built.
+    if (!this.isCurrent(session)) return;
     this.setState('interactive');
     this.ui.status.textContent = '';
+  }
+
+  /**
+   * Ask the anchor for a UUID and save it for the next session. Best-effort:
+   * a missing API or failed request is not an error for the user.
+   */
+  private async saveForNextSession(anchor: XRAnchor, session: XRSession): Promise<void> {
+    const persistAPI = anchor as XRAnchor & PersistentAnchorAPI;
+    if (!persistAPI.requestPersistentHandle) return;
+    try {
+      const handle = await persistAPI.requestPersistentHandle();
+      if (this.isCurrent(session)) saveAnchorHandle(handle);
+    } catch (persistErr) {
+      // Persistence is opt-in convenience, so failure here
+      // doesn't break the in-session reef; surface it via
+      // console so remote-debug devs can diagnose a "never
+      // restores on next session" report.
+      console.warn('requestPersistentHandle failed', persistErr);
+    }
+  }
+
+  /**
+   * Restore failed: the handle is stale (room rearranged, anchor expired).
+   * Drop it and fall back to manual placement.
+   */
+  private async handleRestoreFailure(session: XRSession): Promise<void> {
+    // Ending a session also rejects the restore, before the `end` event fires,
+    // and then the handle is still good. Only a live session gets another frame.
+    await this.nextFrame();
+    if (!this.isCurrent(session)) return;
+    clearAnchorHandle();
+    this.setState('placement');
+    this.ui.status.textContent = 'Could not restore reef — pinch a new spot.';
   }
 
   /**
@@ -306,10 +389,11 @@ export class QuestApp {
     this.placement.handleSelectStart(ev.inputSource, pose);
   }
 
-  private async loadReef(): Promise<void> {
+  private async loadReef(session: XRSession): Promise<void> {
     if (!this.reefAnchor) return;
-    this.reef = new Reef();
-    this.reefAnchor.object3d.add(this.reef.anchor);
+    const reef = new Reef();
+    this.reef = reef;
+    this.reefAnchor.object3d.add(reef.anchor);
     this.reefAnchor.object3d.add(this.hotspots.object3d);
     if (this.presence) {
       this.visitors = new VisitorFish();
@@ -319,18 +403,44 @@ export class QuestApp {
     // the caller transitions the state machine to 'error' and shows the
     // user something instead of leaving them on a permanent "Loading…".
     const state = await fetchReef();
-    for (const polyp of state.polyps) {
-      this.reef.addPolyp(polyp);
-      this.hotspots.addPolyp(polyp);
-    }
-    for (const delta of state.sim) this.reef.applySim(delta);
+    if (!this.isCurrent(session)) return;
     this.eco.apply(state.ecosystem, { immediate: true });
-    this.installAmbientEffectsOnNewMeshes();
 
+    // Connect before building the corals, so nothing broadcast during the
+    // build is missed. Messages that change the reef wait until the snapshot
+    // is complete and then apply in arrival order: a coral removed before its
+    // batch came up must not come back.
+    let held: ServerMessage[] | null = [];
     const url = defaultWsUrl();
     this.socket = new ReefSocket(url);
-    this.socket.on((msg: ServerMessage) => this.handleServerMessage(msg));
+    this.socket.on((msg: ServerMessage) => {
+      if (held && msg.type !== 'hello' && msg.type !== 'presence') held.push(msg);
+      else this.handleServerMessage(msg);
+    });
     this.socket.connect();
+
+    const simByPolyp = new Map<number, SimDelta[]>();
+    for (const delta of state.sim) {
+      const deltas = simByPolyp.get(delta.polypId);
+      if (deltas) deltas.push(delta);
+      else simByPolyp.set(delta.polypId, [delta]);
+    }
+    for (let i = 0; i < state.polyps.length; i += LOAD_BATCH) {
+      if (i > 0) {
+        await this.nextFrame();
+        if (!this.isCurrent(session)) return;
+      }
+      for (const polyp of state.polyps.slice(i, i + LOAD_BATCH)) {
+        reef.addPolyp(polyp);
+        this.hotspots.addPolyp(polyp, reef.tips(polyp.id));
+        for (const delta of simByPolyp.get(polyp.id) ?? []) reef.applySim(delta);
+      }
+      this.installAmbientEffectsOnNewMeshes();
+    }
+
+    const live = held;
+    held = null;
+    for (const msg of live) this.handleServerMessage(msg);
   }
 
   private handleServerMessage(msg: ServerMessage): void {
@@ -342,7 +452,7 @@ export class QuestApp {
     }
     applyServerMessage(this.reef, msg);
     if (msg.type === 'polyp_added') {
-      this.hotspots.addPolyp(msg.polyp);
+      this.hotspots.addPolyp(msg.polyp, this.reef.tips(msg.polyp.id));
       this.installAmbientEffectsOnNewMeshes();
     } else if (msg.type === 'polyp_removed') {
       this.hotspots.removePolyp(msg.id);
@@ -378,6 +488,8 @@ export class QuestApp {
 
   private onXRFrame(frame: XRFrame): void {
     if (!this.renderer || !this.referenceSpace) return;
+    const session = this.session;
+    this.releaseFrameWaiters();
     // Drive the sway / pulse shaders. predictedDisplayTime is the WebXR
     // canonical wall-clock; fall back to performance.now() if absent.
     const prevClock = this.ambientClock.value;
@@ -393,25 +505,20 @@ export class QuestApp {
     if (this.pendingRestoreHandle && !this.reefAnchor && this._state === 'placement') {
       const handle = this.pendingRestoreHandle;
       this.pendingRestoreHandle = null;
-      const restore = (this.session as XRSession & PersistentAnchorSession | null)
+      const restore = (session as XRSession & PersistentAnchorSession | null)
         ?.restorePersistentAnchor;
-      if (restore && this.session) {
+      if (restore && session) {
         this.setState('loading');
-        void restore.call(this.session, handle)
-          .then(async (anchor) => this.adoptRestoredAnchor(anchor))
-          .catch(() => {
-            // Restore failed — handle is stale (room rearranged, anchor
-            // expired). Drop it and fall back to manual placement.
-            clearAnchorHandle();
-            this.setState('placement');
-            this.ui.status.textContent = 'Could not restore reef — pinch a new spot.';
-          });
+        void restore.call(session, handle).then(
+          (anchor) => this.adoptAnchor(anchor, session, false),
+          () => this.handleRestoreFailure(session),
+        );
       }
     }
 
     // Promote pending pose into an XRAnchor on the first frame after
     // placement. Anchors can only be created inside an XRFrame.
-    if (this.pendingAnchorPose && !this.reefAnchor) {
+    if (this.pendingAnchorPose && !this.reefAnchor && session) {
       const pose = this.pendingAnchorPose;
       this.pendingAnchorPose = null;
       const createAnchor = (frame as XRFrame & {
@@ -419,51 +526,9 @@ export class QuestApp {
       }).createAnchor;
       if (createAnchor) {
         void createAnchor.call(frame, pose.transform, this.referenceSpace)
-          .then(async (anchor) => {
-            // Session may have ended during createAnchor. Without this
-            // check we'd build a zombie reef + open a WebSocket on a
-            // dead session.
-            if (!this.session) {
-              anchor.delete();
-              return;
-            }
-            this.reefAnchor = new ReefAnchor(anchor);
-            this.scene.add(this.reefAnchor.object3d);
-            // If persistence is enabled, ask the anchor for a UUID and
-            // save it for the next session. Best-effort: a missing API
-            // or failed request is silently ignored.
-            if (this.persist) {
-              const persistAPI = anchor as XRAnchor & PersistentAnchorAPI;
-              if (persistAPI.requestPersistentHandle) {
-                try {
-                  const handle = await persistAPI.requestPersistentHandle();
-                  saveAnchorHandle(handle);
-                } catch (persistErr) {
-                  // Persistence is opt-in convenience, so failure here
-                  // doesn't break the in-session reef; surface it via
-                  // console so remote-debug devs can diagnose a "never
-                  // restores on next session" report.
-                  console.warn('requestPersistentHandle failed', persistErr);
-                }
-              }
-            }
-            try {
-              await this.loadReef();
-            } catch (loadErr) {
-              this.tearDownPartialReefSetup();
-              this.setState('error');
-              this.ui.status.textContent = `Could not load reef: ${(loadErr as Error).message}`;
-              return;
-            }
-            // Re-check after the async loadReef.
-            if (!this.session) {
-              this.tearDownPartialReefSetup();
-              return;
-            }
-            this.setState('interactive');
-            this.ui.status.textContent = '';
-          })
+          .then((anchor) => this.adoptAnchor(anchor, session, true))
           .catch((err: unknown) => {
+            if (!this.isCurrent(session)) return;
             this.setState('error');
             this.ui.status.textContent = `Anchor failed: ${(err as Error).message}`;
           });
@@ -741,6 +806,7 @@ export class QuestApp {
     const local = c.preview.position.clone();
     this.disposeComposePreview(c.preview);
     const q = new Quaternion().setFromEuler(new Euler(0, c.yaw, 0, 'YXZ'));
+    const session = this.session;
     submitPolyp({
       species: c.species,
       seed: c.seed,
@@ -750,7 +816,7 @@ export class QuestApp {
       scale: 1,
       surface: 'quest',
     }).catch((err: unknown) => {
-      this.handleSubmitError(err);
+      if (this.session === session) this.handleSubmitError(err);
     });
   }
 
@@ -928,6 +994,11 @@ export class QuestApp {
     this.session = null;
     this.referenceSpace = null;
     this.pendingAnchorPose = null;
+    // PlacementMode takes one pinch until reset; without this the next
+    // session would ignore every pinch.
+    this.placement.reset();
+    // After `session` is cleared, so whatever was waiting sees that it ended.
+    this.releaseFrameWaiters();
     // Dispose the WebGLRenderer + remove its canvas from the DOM so
     // resources don't accumulate. WebGLRenderer.xr already unbinds the
     // session on its own 'end' listener, so we only handle GL state.

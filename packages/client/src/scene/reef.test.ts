@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import type { PublicPolyp } from '@reef/shared';
+import { generatePolyp } from '@reef/generator';
 import { Reef, MINE_RING_NAME } from './reef.js';
 
 function polyp(id: number): PublicPolyp {
@@ -63,5 +64,19 @@ describe('Reef.node', () => {
     expect(reef.node(8)).toBeUndefined();
     reef.removePolyp(7);
     expect(reef.node(7)).toBeUndefined();
+  });
+});
+
+describe('Reef.tips', () => {
+  test('returns the generated tips of a live polyp, empty otherwise', () => {
+    const reef = new Reef();
+    reef.addPolyp(polyp(1));
+    reef.addPolyp({ ...polyp(2), species: 'encrusting' });
+    const { tips } = generatePolyp({ species: 'branching', seed: 1, colorKey: 'coral-pink' });
+    expect(tips!.length).toBeGreaterThan(0);
+    expect(reef.tips(1)).toEqual(tips);
+    expect(reef.tips(2)).toEqual([]);
+    reef.removePolyp(1);
+    expect(reef.tips(1)).toEqual([]);
   });
 });
