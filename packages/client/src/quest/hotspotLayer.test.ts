@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import type { PublicPolyp } from '@reef/shared';
-import { HotspotLayer, getTipsCached, _resetTipCacheForTest } from './hotspotLayer.js';
+import { Reef } from '../scene/reef.js';
+import { HotspotLayer } from './hotspotLayer.js';
 
 function polyp(id: number, species: PublicPolyp['species']): PublicPolyp {
   return {
@@ -15,9 +16,14 @@ function polyp(id: number, species: PublicPolyp['species']): PublicPolyp {
   };
 }
 
-describe('HotspotLayer', () => {
-  beforeEach(() => _resetTipCacheForTest());
+/** Add with the tips the Reef kept from building the coral, as QuestApp does. */
+function add(layer: HotspotLayer, p: PublicPolyp): void {
+  const reef = new Reef();
+  reef.addPolyp(p);
+  layer.addPolyp(p, reef.tips(p.id));
+}
 
+describe('HotspotLayer', () => {
   it('starts empty', () => {
     const layer = new HotspotLayer();
     expect(layer.object3d.children).toHaveLength(0);
@@ -26,7 +32,7 @@ describe('HotspotLayer', () => {
 
   it('adding a branching polyp creates 1-3 hotspot meshes', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(1, 'branching'));
+    add(layer, polyp(1, 'branching'));
     const hs = layer.hotspots();
     expect(hs.length).toBeGreaterThanOrEqual(1);
     expect(hs.length).toBeLessThanOrEqual(3);
@@ -34,13 +40,13 @@ describe('HotspotLayer', () => {
 
   it('adding a bulbous polyp creates exactly 1 hotspot', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(2, 'bulbous'));
+    add(layer, polyp(2, 'bulbous'));
     expect(layer.hotspots()).toHaveLength(1);
   });
 
   it('adding an encrusting polyp creates zero hotspots but still registers the polyp', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(3, 'encrusting'));
+    add(layer, polyp(3, 'encrusting'));
     expect(layer.hotspots()).toHaveLength(0);
     // removePolyp on a registered (but empty) polyp must not throw.
     expect(() => layer.removePolyp(3)).not.toThrow();
@@ -48,14 +54,14 @@ describe('HotspotLayer', () => {
 
   it('add is idempotent — re-adding the same polyp does not duplicate', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(4, 'bulbous'));
-    layer.addPolyp(polyp(4, 'bulbous'));
+    add(layer, polyp(4, 'bulbous'));
+    add(layer, polyp(4, 'bulbous'));
     expect(layer.hotspots()).toHaveLength(1);
   });
 
   it('removePolyp drops all that polyp\'s hotspots', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(5, 'branching'));
+    add(layer, polyp(5, 'branching'));
     const before = layer.hotspots().length;
     layer.removePolyp(5);
     const after = layer.hotspots().length;
@@ -65,9 +71,9 @@ describe('HotspotLayer', () => {
 
   it('clear drops every hotspot across polyps', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(1, 'branching'));
-    layer.addPolyp(polyp(2, 'bulbous'));
-    layer.addPolyp(polyp(3, 'fan'));
+    add(layer, polyp(1, 'branching'));
+    add(layer, polyp(2, 'bulbous'));
+    add(layer, polyp(3, 'fan'));
     expect(layer.hotspots().length).toBeGreaterThan(0);
     layer.clear();
     expect(layer.hotspots()).toHaveLength(0);
@@ -86,7 +92,7 @@ describe('HotspotLayer', () => {
 
   it('hotspotTransform resolves a live hotspot to a world pose', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(7, 'bulbous'));
+    add(layer, polyp(7, 'bulbous'));
     const hs = layer.hotspots()[0]!;
     const id = hs.userData.hotspotId as number;
     layer.object3d.updateMatrixWorld(true);
@@ -97,7 +103,7 @@ describe('HotspotLayer', () => {
 
   it('hotspotTransform returns null for a since-removed hotspot', () => {
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(8, 'bulbous'));
+    add(layer, polyp(8, 'bulbous'));
     const hs = layer.hotspots()[0]!;
     const id = hs.userData.hotspotId as number;
     layer.removePolyp(8);
@@ -110,7 +116,7 @@ describe('HotspotLayer', () => {
     // (Geometry/material are shared singletons and are intentionally NOT
     // disposed here; only the per-polyp Group wrapper is torn down.)
     const layer = new HotspotLayer();
-    layer.addPolyp(polyp(9, 'bulbous'));
+    add(layer, polyp(9, 'bulbous'));
     // Capture the group reference before removal so we can inspect it after.
     const groups = Array.from((layer as unknown as {
       byPolypId: Map<number, import('three').Group>;
@@ -121,33 +127,5 @@ describe('HotspotLayer', () => {
     layer.removePolyp(9);
 
     expect(group.children).toHaveLength(0);
-  });
-});
-
-describe('getTipsCached', () => {
-  beforeEach(() => _resetTipCacheForTest());
-
-  it('returns the same array reference on repeat calls with the same identity', () => {
-    // Identity is (species, seed, colorKey) — id and other fields are ignored.
-    const a = getTipsCached({ ...polyp(1, 'branching'), seed: 100 });
-    const b = getTipsCached({ ...polyp(2, 'branching'), seed: 100 });
-    expect(b).toBe(a);
-  });
-
-  it('returns distinct arrays for different seeds', () => {
-    const a = getTipsCached({ ...polyp(1, 'branching'), seed: 100 });
-    const b = getTipsCached({ ...polyp(1, 'branching'), seed: 200 });
-    expect(b).not.toBe(a);
-  });
-
-  it('returns distinct arrays for different species', () => {
-    const a = getTipsCached(polyp(1, 'branching'));
-    const b = getTipsCached(polyp(1, 'bulbous'));
-    expect(b).not.toBe(a);
-  });
-
-  it('encrusting yields an empty array (not undefined)', () => {
-    const tips = getTipsCached(polyp(1, 'encrusting'));
-    expect(tips).toEqual([]);
   });
 });
