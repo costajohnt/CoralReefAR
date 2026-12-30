@@ -45,6 +45,31 @@ test('perIpRateLimit isolates IPs', () => {
   assert.equal(limit('b').ok, false);
 });
 
+test('perIpRateLimit: every address in one IPv6 /64 shares a budget (#232)', () => {
+  const limit = perIpRateLimit({ tokensPerInterval: 1, intervalMs: 10_000 });
+  assert.equal(limit('2001:db8:0:1::1').ok, true);
+  assert.equal(limit('2001:db8:0:1:ffff::2').ok, false);
+  assert.equal(limit('2001:db8:0:2::1').ok, true, 'the next /64 is another client');
+});
+
+test('perIpRateLimit: an IPv4-mapped address is the same client as the plain one', () => {
+  const limit = perIpRateLimit({ tokensPerInterval: 1, intervalMs: 10_000 });
+  assert.equal(limit('::ffff:203.0.113.9').ok, true);
+  assert.equal(limit('203.0.113.9').ok, false);
+});
+
+test('perIpRateLimit: overflow evicts the least recently seen client, not everyone (#232)', () => {
+  const limit = perIpRateLimit({ tokensPerInterval: 1, intervalMs: 3_600_000 });
+  // 5000 is the tracked-client cap. Each client spends its only token.
+  for (let i = 0; i < 5000; i++) assert.equal(limit(`client-${i}`).ok, true);
+  // Seen again (and refused), so client-0 is no longer the oldest.
+  assert.equal(limit('client-0').ok, false);
+  assert.equal(limit('newcomer').ok, true);
+  assert.equal(limit('client-0').ok, false, 'a busy client keeps its record');
+  assert.equal(limit('client-4999').ok, false, 'overflow does not reset everyone');
+  assert.equal(limit('client-1').ok, true, 'the oldest record made room');
+});
+
 test('cspWithScriptNonce: admin policy has no CDN, wasm or blob-worker allowances', () => {
   const csp = cspWithScriptNonce('abc123');
   assert.ok(!csp.includes('cdn.jsdelivr.net'), csp);

@@ -12,6 +12,8 @@ interface FakeWebSocket {
   sent: string[];
   pings: number;
   terminated: boolean;
+  /** Bytes queued for a client that is not reading. */
+  bufferedAmount: number;
   // Callers drive these to simulate a pong response or graceful close.
   replyPong(): void;
   closeCb?: () => void;
@@ -24,6 +26,7 @@ function fakeSocket(readyState = 1): FakeWebSocket {
     sent: [],
     pings: 0,
     terminated: false,
+    bufferedAmount: 0,
     send(data) { this.sent.push(data); },
     on(event, cb) {
       if (event === 'close') this.closeCb = cb;
@@ -149,6 +152,25 @@ test('hub: a send failure on one client does not abort broadcast to others and e
 
   assert.equal(healthy.sent.length, 1, 'healthy client still receives');
   assert.equal(hub.size(), 1, 'throwing client was evicted');
+  assert.equal(throwing.terminated, true, 'and its socket was closed, not only forgotten');
+});
+
+test('hub: a client that stops reading is disconnected, never silently skipped', () => {
+  const hub = new Hub();
+  const stalled = fakeSocket();
+  const slow = fakeSocket();
+  hub.add(stalled);
+  hub.add(slow);
+  stalled.bufferedAmount = 10_000_000;
+  slow.bufferedAmount = 20_000; // a phone on bad wifi still gets its updates
+
+  hub.broadcast({ type: 'polyp_removed', id: 1 }, 1);
+
+  assert.equal(stalled.terminated, true, 'dropped so it reconnects and refetches');
+  assert.equal(stalled.sent.length, 0);
+  assert.equal(slow.terminated, false);
+  assert.equal(slow.sent.length, 1);
+  assert.equal(hub.size(), 1);
 });
 
 test('hub: heartbeat pings live clients and terminates silent ones', () => {
