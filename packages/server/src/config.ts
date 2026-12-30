@@ -92,9 +92,9 @@ export const config = {
       : Number(process.env.TREE_ROOT_SEED),
   // Number of reverse proxies in front of the server whose X-Forwarded-For
   // entry is trusted for req.ip (the visitor's address unless
-  // trustedClientIpHeader supplies one; rate limits key on it). 0 = use the socket
-  // address and ignore the header (local dev). 1 = behind Fly's proxy or a
-  // cloudflared tunnel. See proxyTrust.ts for why this is not `trustProxy: true`.
+  // trustedClientIpHeader supplies one; rate limits key on it). 0 = use the
+  // socket address and ignore the header (local dev). 1 = behind a cloudflared
+  // tunnel or nginx. See proxyTrust.ts for why this is not `trustProxy: true`.
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 0),
   // Header in which the proxy reports the visitor's address, for a proxy whose
   // X-Forwarded-For can't be counted by hops: `fly-client-ip` on Fly. Believed
