@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { Mesh, MeshBasicMaterial } from 'three';
-import { createTipHotspot, setHotspotLit } from './tipNodeHotspot.js';
+import type { Mesh } from 'three';
+import { createTipHotspot } from './tipNodeHotspot.js';
 
 describe('tipNodeHotspot', () => {
   it('createTipHotspot returns a Mesh tagged with the supplied hotspotId', () => {
@@ -14,21 +14,5 @@ describe('tipNodeHotspot', () => {
     const a = createTipHotspot(1);
     const b = createTipHotspot(2);
     expect(a.geometry).toBe(b.geometry);
-  });
-
-  it('setHotspotLit swaps the material to the lit variant', () => {
-    const h = createTipHotspot(7);
-    const initial = h.material as MeshBasicMaterial;
-    setHotspotLit(h, true);
-    expect(h.material).not.toBe(initial);
-    setHotspotLit(h, false);
-    expect(h.material).toBe(initial);
-  });
-
-  it('setHotspotLit is a no-op on a non-Mesh Object3D', () => {
-    // Pass a Mesh wrapped as Object3D via fake — just verifies we do not
-    // throw on objects that lack the isMesh discriminant.
-    const fake = { isMesh: false } as unknown as Mesh;
-    expect(() => setHotspotLit(fake, true)).not.toThrow();
   });
 });

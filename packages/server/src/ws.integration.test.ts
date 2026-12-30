@@ -13,6 +13,7 @@ import {
   PublicTreePolypSchema,
 } from '@reef/shared';
 import type { ReefDb } from './db.js';
+import type { Hub } from './hub.js';
 import type { TreeDb } from './tree/db.js';
 import { makeServer } from './index.js';
 import { config } from './config.js';
@@ -23,13 +24,14 @@ import { config } from './config.js';
 async function buildApp(): Promise<{
   db: ReefDb;
   treeDb: TreeDb;
+  hub: Hub;
   url: string;
   wsUrl: string;
   treeWsUrl: string;
   close: () => Promise<void>;
 }> {
   const dir = mkdtempSync(join(tmpdir(), 'reef-ws-integ-'));
-  const { app, db, treeDb } = await makeServer({ dbPath: join(dir, 'reef.db'), logger: false });
+  const { app, db, treeDb, hub } = await makeServer({ dbPath: join(dir, 'reef.db'), logger: false });
 
   // Bind to 127.0.0.1:0 so the OS picks a free port and tests can run in parallel.
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -39,6 +41,7 @@ async function buildApp(): Promise<{
   return {
     db,
     treeDb,
+    hub,
     url: `http://${base}`,
     wsUrl: `ws://${base}/ws`,
     treeWsUrl: `ws://${base}/ws/tree`,
@@ -259,7 +262,7 @@ test('integration: POST /api/admin/polyp/:id/restore broadcasts polyp_added', as
 });
 
 test('integration: Hub evicts clients whose sockets closed', async () => {
-  const { wsUrl, url, close } = await buildApp();
+  const { wsUrl, url, hub, close } = await buildApp();
   const a = new WsProbe(wsUrl);
   const b = new WsProbe(wsUrl);
   try {
@@ -269,7 +272,10 @@ test('integration: Hub evicts clients whose sockets closed', async () => {
       b.next<Hello>((m: any) => m.type === 'hello'),
     ]);
 
+    assert.equal(hub.size(), 2);
     await b.close();
+    for (let i = 0; i < 200 && hub.size() !== 1; i++) await new Promise((r) => { setTimeout(r, 10); });
+    assert.equal(hub.size(), 1);
 
     const postRes = await fetch(`${url}/api/reef/polyp`, {
       method: 'POST',

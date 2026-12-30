@@ -132,14 +132,16 @@ test('POST /api/reef/polyp: crossing a window boundary does not reset the count'
   config.rateLimitWindowMs = 1000;
   try {
     const { app } = buildApp();
+    // No owner token: this is about the device hash, whose salt rotates.
+    const device = { 'user-agent': 'one-device' };
     // Plant in bucket 10000.
     Date.now = () => 10_000_400;
-    const first = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: owner('a'), payload: valid });
+    const first = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: device, payload: valid });
     assert.equal(first.statusCode, 201);
     // One window later (bucket 10001): the salt rotated, but the device's prior
     // polyp is still within the sliding window and must still count → 429.
     Date.now = () => 10_001_400;
-    const second = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: owner('a'), payload: valid });
+    const second = await app.inject({ method: 'POST', url: '/api/reef/polyp', headers: device, payload: valid });
     assert.equal(second.statusCode, 429);
     await app.close();
   } finally {

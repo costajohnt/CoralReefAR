@@ -13,6 +13,7 @@ COPY packages/client/package.json packages/client/
 # 0.28.1 JS against a 0.27.7 binary and the postinstall version check failed).
 RUN pnpm install --frozen-lockfile
 
+COPY scripts/precompress.mjs scripts/
 COPY packages/shared packages/shared
 COPY packages/generator packages/generator
 COPY packages/server packages/server
@@ -20,7 +21,8 @@ COPY packages/client packages/client
 RUN pnpm --filter @reef/shared build \
  && pnpm --filter @reef/generator build \
  && pnpm --filter @reef/server build \
- && pnpm --filter @reef/client build
+ && pnpm --filter @reef/client build \
+ && node scripts/precompress.mjs packages/client/dist
 
 # Pinned to the current LTS major (22). A floating odd/non-LTS tag (e.g. 25)
 # silently advances and can break the better-sqlite3 native binding between

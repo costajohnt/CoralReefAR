@@ -56,10 +56,11 @@ export default defineConfig(async () => {
           // it and dynamic-import fragments don't each carry a copy. Vite 8
           // bundles with Rolldown, whose `manualChunks` only takes the function
           // form; the Rollup-classic `{ three: ['three'] }` object throws
-          // "manualChunks is not a function". The function is equivalent: route
-          // anything under three's package into the `three` chunk.
+          // "manualChunks is not a function". Only three itself: its add-ons
+          // (OrbitControls, the bloom passes) go to the pages that use them,
+          // so phones in AR do not download them.
           manualChunks: (id: string): string | undefined =>
-            id.includes('/node_modules/three/') ? 'three' : undefined,
+            id.includes('/node_modules/three/build/') ? 'three' : undefined,
         },
       },
     },

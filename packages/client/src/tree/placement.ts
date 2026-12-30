@@ -1,21 +1,13 @@
-import { Box3, Group, Matrix4, Mesh, Quaternion, Vector3 } from 'three';
+import { Box3, Group, Quaternion, Vector3, type Mesh } from 'three';
 import type { TreeVariant } from '@reef/shared';
+import { disposeTree } from '../scene/dispose.js';
 import type { TreeReef } from './reef.js';
 import { generateTreeVariantMesh } from './variants.js';
 import { wouldCollide } from './collision.js';
 
-export interface PendingTreePiece {
-  variant: TreeVariant;
-  seed: number;
-  colorKey: string;
-  parentId: number;
-  attachIndex: number;
-}
-
 export class TreePlacement {
   readonly ghostAnchor = new Group();
   private ghost: Mesh | null = null;
-  private pending: PendingTreePiece | null = null;
   /** World-space attach-point normal of the current ghost. Null when no ghost
    *  is pending. Used as the rotation axis in rotateGhost so drag-yaw matches
    *  the axis TreeReef.addPiece uses when applying `polyp.attachYaw`. */
@@ -27,7 +19,7 @@ export class TreePlacement {
    * Compute where a child piece would be placed at (parentId, attachIndex).
    * If the resulting world AABB collides with any existing piece, return null
    * (placement blocked). Otherwise: spawn a semi-opaque ghost mesh, wire it
-   * into ghostAnchor, record the pending intent, and return the ghost.
+   * into ghostAnchor, and return the ghost.
    *
    * `initialYaw` seeds the ghost's rotation around the attach-point normal
    * (e.g. when re-entering `placing` on COMMIT_REJECTED with a previously
@@ -48,7 +40,7 @@ export class TreePlacement {
     const attach = parent.worldAttachPoints[attachIndex];
     if (!attach) return null;
 
-    const generated = generateTreeVariantMesh({ variant, seed, colorKey });
+    const generated = generateTreeVariantMesh({ variant, seed, colorKey, simple: this.reef.simple });
 
     const attachNormal = new Vector3(attach.normal.x, attach.normal.y, attach.normal.z).normalize();
     const alignQuat = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), attachNormal);
@@ -75,7 +67,7 @@ export class TreePlacement {
     })(this.reef.allWorldBoxes());
 
     if (wouldCollide(worldBox, otherBoxes)) {
-      disposeMeshDeep(generated.mesh);
+      disposeTree(generated.mesh);
       return null;
     }
 
@@ -90,7 +82,6 @@ export class TreePlacement {
     mat.emissiveIntensity = 0.6;
 
     this.ghost = generated.mesh;
-    this.pending = { variant, seed, colorKey, parentId, attachIndex };
     this.attachNormal = attachNormal;
     this.ghostAnchor.add(generated.mesh);
     return generated.mesh;
@@ -99,15 +90,10 @@ export class TreePlacement {
   reset(): void {
     if (this.ghost) {
       this.ghostAnchor.remove(this.ghost);
-      disposeMeshDeep(this.ghost);
+      disposeTree(this.ghost);
       this.ghost = null;
     }
-    this.pending = null;
     this.attachNormal = null;
-  }
-
-  getPending(): PendingTreePiece | null {
-    return this.pending;
   }
 
   /**
@@ -120,24 +106,4 @@ export class TreePlacement {
     if (!this.ghost || !this.attachNormal) return;
     this.ghost.rotateOnWorldAxis(this.attachNormal, deltaRad);
   }
-}
-
-/**
- * Disposes a mesh + any Mesh children (e.g. the joint sphere added by
- * generateTreeVariantMesh). Without this, rerolling a ghost leaks the child
- * geometry/material each time.
- */
-function disposeMeshDeep(mesh: Mesh): void {
-  mesh.traverse((obj) => {
-    if ((obj as Mesh).isMesh) {
-      const m = obj as Mesh;
-      m.geometry.dispose();
-      const mat = m.material as { dispose: () => void } | { dispose: () => void }[];
-      if (Array.isArray(mat)) {
-        for (const x of mat) x.dispose();
-      } else {
-        mat.dispose();
-      }
-    }
-  });
 }

@@ -27,7 +27,11 @@ export class TreeReef {
   private claimedSlots = new Set<string>();
 
   /** `finish` completes each new piece, for example with its shaders. */
-  constructor(private readonly finish?: (mesh: Mesh, polyp: PublicTreePolyp) => void) {}
+  constructor(
+    private readonly finish?: (mesh: Mesh, polyp: PublicTreePolyp) => void,
+    /** Cheaper materials, for phones. */
+    readonly simple = false,
+  ) {}
 
   ids(): number[] { return [...this.byId.keys()]; }
 
@@ -53,6 +57,7 @@ export class TreeReef {
       variant: polyp.variant,
       seed: polyp.seed,
       colorKey: polyp.colorKey,
+      simple: this.simple,
     });
 
     // Compute world transform matrix for this piece.

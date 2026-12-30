@@ -3,6 +3,7 @@ import {
   Color,
   Mesh,
   MeshPhysicalMaterial,
+  MeshStandardMaterial,
   SphereGeometry,
   Vector3,
 } from 'three';
@@ -27,12 +28,14 @@ export function generateTreeVariantMesh(input: {
   variant: TreeVariant;
   seed: number;
   colorKey: string;
+  /** Cheaper materials, for phones. */
+  simple?: boolean;
 }): TreeMeshResult {
   const { mesh: meshData, attachPoints, boundingBox: bb } = generateTreeVariant(input);
 
   const mesh = polypMesh(meshData);
   const hex = paletteByKeyOrDefault(input.colorKey).hex;
-  applyTreeMaterial(mesh, hex);
+  applyTreeMaterial(mesh, hex, input.simple);
 
   // Joint sphere at local (0,0,0). When the piece is placed at a parent's
   // attach point, the sphere sits over the seam where the parent's tip
@@ -40,7 +43,7 @@ export function generateTreeVariantMesh(input: {
   // Matches the main mesh's physical-material aesthetic so the join doesn't
   // read as a different material.
   const jointColor = new Color(hex);
-  const jointMat = new MeshPhysicalMaterial({
+  const base = {
     color: jointColor,
     emissive: jointColor,
     emissiveIntensity: 0.35,
@@ -48,9 +51,10 @@ export function generateTreeVariantMesh(input: {
     opacity: 0.9,
     roughness: 0.4,
     metalness: 0.0,
-    clearcoat: 0.6,
-    clearcoatRoughness: 0.25,
-  });
+  };
+  const jointMat = input.simple
+    ? new MeshStandardMaterial(base)
+    : new MeshPhysicalMaterial({ ...base, clearcoat: 0.6, clearcoatRoughness: 0.25 });
   const joint = new Mesh(new SphereGeometry(JOINT_RADIUS, 14, 10), jointMat);
   mesh.add(joint);
 

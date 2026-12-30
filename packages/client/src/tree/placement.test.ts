@@ -86,36 +86,17 @@ describe('TreePlacement', () => {
     expect(mat.emissiveIntensity).toBeCloseTo(0.6, 5);
   });
 
-  // Test 6: reset removes ghost from ghostAnchor and clears pending
-  test('reset removes the ghost from ghostAnchor and clears pending', () => {
+  // Test 6: reset removes ghost from ghostAnchor
+  test('reset removes the ghost from ghostAnchor', () => {
     reef.addPiece(makeRoot(1));
 
     const ghost = placement.showGhost('forked', 1, 'neon-cyan', 1, 0);
     expect(ghost).not.toBeNull();
     expect(placement.ghostAnchor.children).toHaveLength(1);
-    expect(placement.getPending()).not.toBeNull();
 
     placement.reset();
 
     expect(placement.ghostAnchor.children).toHaveLength(0);
-    expect(placement.getPending()).toBeNull();
-  });
-
-  // Test 7: getPending returns the correct pending intent
-  test('getPending returns the current pending intent', () => {
-    reef.addPiece(makeRoot(1));
-
-    expect(placement.getPending()).toBeNull();
-
-    placement.showGhost('trident', 77, 'neon-magenta', 1, 2);
-
-    const pending = placement.getPending();
-    expect(pending).not.toBeNull();
-    expect(pending!.variant).toBe('trident');
-    expect(pending!.seed).toBe(77);
-    expect(pending!.colorKey).toBe('neon-magenta');
-    expect(pending!.parentId).toBe(1);
-    expect(pending!.attachIndex).toBe(2);
   });
 
   // Bonus: calling showGhost twice replaces the first ghost (reset is called internally)

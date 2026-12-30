@@ -168,17 +168,6 @@ export class Reef {
     return this.polypsById.values();
   }
 
-  nearest(point: Vector3, maxDist: number): { obj: Object3D; dist: number } | null {
-    let best: { obj: Object3D; dist: number } | null = null;
-    const p = new Vector3();
-    for (const obj of this.polypsById.values()) {
-      obj.getWorldPosition(p);
-      const d = p.distanceTo(point);
-      if (d < maxDist && (!best || d < best.dist)) best = { obj, dist: d };
-    }
-    return best;
-  }
-
   densityNudge(localPoint: Vector3, minSpacing: number, maxIter = 6): Vector3 {
     const result = localPoint.clone();
     const pp = new Vector3();

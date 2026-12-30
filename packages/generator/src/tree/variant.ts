@@ -30,14 +30,6 @@ export function tipAttachPoint(
   };
 }
 
-export interface TreeVariantRegistry {
-  forked: VariantModule;
-  trident: VariantModule;
-  starburst: VariantModule;
-  claw: VariantModule;
-  wishbone: VariantModule;
-}
-
 // ---------------------------------------------------------------------------
 // Shared geometry helpers
 // ---------------------------------------------------------------------------

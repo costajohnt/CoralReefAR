@@ -20,6 +20,8 @@ export interface TreeSessionOptions {
   hintEl: HTMLElement;
   /** How this page's visitors point at things. */
   verb: 'Click' | 'Tap';
+  /** Cheaper materials, for phones. */
+  simple?: boolean;
 }
 
 type TreeChange = Exclude<TreeServerMessage, { type: 'tree_hello' }>;
@@ -53,7 +55,7 @@ export class TreeSession {
     this.reef = new TreeReef((mesh, polyp) => {
       installSway(mesh, this.clock);
       installTreePulse(mesh, this.clock, polyp.seed);
-    });
+    }, opts.simple);
     this.placement = new TreePlacement(this.reef);
     this.reef.anchor.add(this.indicators.group, this.placement.ghostAnchor);
     this.seaLife = installSeaLife(this.reef.anchor);
