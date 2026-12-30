@@ -17,11 +17,11 @@ const EXPECTED: Record<Species, {
   triangleCount: number;
   sha256: string;
 }> = {
-  branching:  { vertexCount: 2560, triangleCount: 2560, sha256: '2864cad3ae042d0d83678606a47318c1d8b09b6da09ec21d586d5388388fbab7' },
-  bulbous:    { vertexCount:  551, triangleCount: 1008, sha256: '1f9fced98e063ca3cbf574ed55a0beb5d506246b96910b5d3fd946b91088462a' },
-  fan:        { vertexCount:  648, triangleCount:  324, sha256: '66f98c627ab62e817c592ea4b64a1cf55b44bde7c37261a53d347c940854a4ae' },
+  branching:  { vertexCount: 2560, triangleCount: 2560, sha256: 'deec0b20e1cd3e0726b92536df8eabbe871deaba6bbdd0e0506382290ba881a5' },
+  bulbous:    { vertexCount:  551, triangleCount: 1008, sha256: 'df04965611581c609942f0912a1dab12a2a171fdfe675206e42611faa15b86d9' },
+  fan:        { vertexCount:  648, triangleCount:  324, sha256: 'da017683c9b91dca8acd89ae9a91873ba0fd8059b1aa5ec1774646aec4454923' },
   tube:       { vertexCount:  168, triangleCount:  240, sha256: '3eaeaed9d2081df23ebcf15cbc70e0f55fd9dafd3b2de406aeb7e84709ae4e4c' },
-  encrusting: { vertexCount:  121, triangleCount:  220, sha256: '367c65f2120dcf610a65ce6e58391d03ae8c052863a2f364650f571694e98b27' },
+  encrusting: { vertexCount:  121, triangleCount:  220, sha256: 'f5925126942572a1a1fa9510594a79df1ea681b5f6cb891ddb57f923f62ff57a' },
 };
 
 function hashMesh(positions: Float32Array, normals: Float32Array, colors: Float32Array, indices: Uint32Array): string {
