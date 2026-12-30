@@ -241,8 +241,7 @@ fly secrets list -a coralreefar
 fly deploy --image ghcr.io/costajohnt/coralreefar:0.7.0 -a coralreefar
 ```
 
-The image must include this change (any `ghcr.io/costajohnt/coralreefar:0.7.0`
-built after it merged).
+Backups need image `ghcr.io/costajohnt/coralreefar:0.7.0` or later.
 
 **The existing production DB binds on first enable.** The first boot with the
 secrets finds `/data/reef.db` present but not yet bound to any replica, lists

@@ -30,7 +30,7 @@ checked on real devices yet; `NEXT_STEPS.md` lists what to try.
 - **Pages catch up after a lost connection (#224).** Corals and tree pieces planted or removed while a phone slept or the server restarted now appear without a reload, a failed first load is tried again, and a full server is no longer asked again every second.
 - **Barnacles and algae stop piling up (#226).** Each coral carries a limited number, on the server and on screen.
 - **Planting on the phone (#227).** Taps out of range show a hint, taps while a coral is being saved are ignored, and only the server decides when you may plant again.
-- **Tree (#228).** One tap no longer counts twice, a failed reload after Clear is reported, sea creatures swim head first, and your own piece and undo show at once. A preview goes away when someone else takes its spot.
+- **Tree (#228).** One tap no longer counts twice, a failed reload after Clear is reported, sea creatures swim head first, and your own piece and undo show at once. A preview goes away when someone else takes its spot. The phone AR tree page shows its Clear, Undo and Sea life buttons, which were there but never visible.
 - **Timelapse and gallery (#229, #230).** Playback waits for each snapshot, Pause then Play no longer speeds it up, resizing can't break a recording, and the ring around a new coral stays visible.
 - **Workers catch up (#236).** The hourly growth step and the daily snapshot run at start when they are overdue, so a machine that sleeps still records its timelapse.
 
