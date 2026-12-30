@@ -1,7 +1,7 @@
 import { Matrix4 } from 'three';
 import type {
   AnchorFoundHandler, AnchorLostHandler, FrameHandler,
-  TrackingInitOptions, TrackingProvider,
+  TrackingProvider,
 } from '@reef/shared';
 
 /**
@@ -17,7 +17,7 @@ export class NoopProvider implements TrackingProvider {
   private readonly anchorPose = new Matrix4().makeTranslation(0, -0.3, -0.8);
   private readonly camPose = new Matrix4();
 
-  async init(_: TrackingInitOptions): Promise<void> {}
+  async init(): Promise<void> {}
 
   onAnchorFound(cb: AnchorFoundHandler): void { this.anchorCbs.push(cb); }
   onAnchorLost(_cb: AnchorLostHandler): void {}

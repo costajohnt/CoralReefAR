@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Quaternion, Vector3 } from 'three';
+import { Vector3 } from 'three';
 import type { PublicPolyp, ServerMessage } from '@reef/shared';
 import playgroundHtml from '../playground.html?raw';
 
@@ -11,9 +11,7 @@ vi.mock('three', async (original) => ({
   }),
 }));
 vi.mock('./playground/interaction.js', () => ({
-  computePlacementFromClick: () => ({
-    position: new Vector3(0.1, 0, 0.1), normal: new Vector3(0, 1, 0), orientation: new Quaternion(), scale: 1,
-  }),
+  computePlacementFromClick: () => new Vector3(0.1, 0, 0.1),
 }));
 const net = vi.hoisted(() => ({
   fetchReef: vi.fn(),
