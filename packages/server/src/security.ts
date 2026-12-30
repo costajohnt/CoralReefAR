@@ -182,13 +182,24 @@ export function ttlCache<T>(produce: () => T, ttlMs: number, clock: () => number
 /**
  * ttlCache with one entry per room (#113). `produce` runs directly when ttlMs
  * is 0. Rooms are never deleted and MAX_ROOMS bounds them, so nothing evicts.
+ *
+ * With `versionOf`, a change of version drops the room's entry at once. A
+ * client that reconnects after a write must not be answered from before it.
  */
-export function ttlCacheByRoom<T>(produce: (roomId: number) => T, ttlMs: number): (roomId: number) => T {
+export function ttlCacheByRoom<T>(
+  produce: (roomId: number) => T,
+  ttlMs: number,
+  versionOf: (roomId: number) => string = () => '',
+): (roomId: number) => T {
   if (ttlMs <= 0) return produce;
-  const caches = new Map<number, () => T>();
+  const caches = new Map<number, { version: string; read: () => T }>();
   return (roomId) => {
-    let read = caches.get(roomId);
-    if (!read) caches.set(roomId, (read = ttlCache(() => produce(roomId), ttlMs)));
-    return read();
+    const version = versionOf(roomId);
+    let entry = caches.get(roomId);
+    if (entry?.version !== version) {
+      entry = { version, read: ttlCache(() => produce(roomId), ttlMs) };
+      caches.set(roomId, entry);
+    }
+    return entry.read();
   };
 }

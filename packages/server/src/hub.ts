@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { ServerMessage, TreeServerMessage } from '@reef/shared';
 import { MAIN_ROOM_ID } from './rooms.js';
 
@@ -42,6 +43,8 @@ interface ClientState {
 }
 
 export class Hub {
+  private readonly boot = randomBytes(4).toString('hex');
+  private readonly revisions = new Map<number, number>();
   private clients = new Map<WebSocket, ClientState>();
   private heartbeat: NodeJS.Timeout | undefined;
 
@@ -89,8 +92,18 @@ export class Hub {
     return true;
   }
 
+  /**
+   * Changes with every broadcast to the room, and never repeats across
+   * restarts. Clients compare it to tell whether they missed anything while
+   * disconnected.
+   */
+  version(roomId: number): string {
+    return `${this.boot}-${this.revisions.get(roomId) ?? 0}`;
+  }
+
   /** Send to every client in one room. The room has no default, so no caller can forget it. */
   broadcast(msg: ServerMessage | TreeServerMessage, roomId: number): void {
+    this.revisions.set(roomId, (this.revisions.get(roomId) ?? 0) + 1);
     const data = JSON.stringify(msg);
     for (const [ws, state] of this.clients) {
       if (state.roomId !== roomId) continue;

@@ -113,12 +113,12 @@ class WsProbe {
   }
 }
 
-interface Hello { type: 'hello'; polypCount: number; serverTime: number }
+interface Hello { type: 'hello'; polypCount: number; serverTime: number; version: string }
 interface PolypAdded { type: 'polyp_added'; polyp: { id: number; species: string } }
 interface PolypRemoved { type: 'polyp_removed'; id: number }
 
 test('integration: WS upgrade delivers a schema-valid hello', async () => {
-  const { wsUrl, close } = await buildApp();
+  const { wsUrl, url, close } = await buildApp();
   const probe = new WsProbe(wsUrl);
   try {
     await probe.open();
@@ -130,6 +130,9 @@ test('integration: WS upgrade delivers a schema-valid hello', async () => {
     assert.equal(parsed.type, 'hello');
     assert.equal(hello.polypCount, 0);
     assert.ok(typeof hello.serverTime === 'number');
+    // The same version as the REST state, so a client that has it need not refetch.
+    const state = (await (await fetch(`${url}/api/reef`)).json()) as { version: string };
+    assert.equal(hello.version, state.version);
   } finally {
     await probe.close();
     await close();

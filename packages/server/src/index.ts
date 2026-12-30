@@ -174,6 +174,7 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
       type: 'hello',
       polypCount: db.forRoom(room.id).countLivePolyps(),
       serverTime: Date.now(),
+      version: hub.version(room.id),
       room: room.slug,
       ...(presence ? { presence: true } : {}),
     }));
@@ -195,6 +196,7 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
       type: 'tree_hello',
       polypCount: treeDb.forRoom(room.id).countLive(),
       serverTime: Date.now(),
+      version: treeHub.version(room.id),
       room: room.slug,
     }));
   });

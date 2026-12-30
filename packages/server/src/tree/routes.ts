@@ -23,6 +23,7 @@ export function registerTreeRoutes(app: FastifyInstance, allRooms: TreeDb, hub: 
     r.get('/tree', async (req) => ({
       polyps: allRooms.forRoom(req.room.id).listLive(),
       serverTime: Date.now(),
+      version: hub.version(req.room.id),
       adminGated: config.adminToken !== '',
       ...roomField(req.room),
     }));

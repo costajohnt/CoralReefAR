@@ -1,4 +1,4 @@
-import type { SimDelta } from '@reef/shared';
+import { SIM_MAX_PER_KIND, type SimDelta, type SimKind } from '@reef/shared';
 import { stepEcosystem } from './ecosystem.js';
 import type { ReefDb } from './db.js';
 import type { Hub } from './hub.js';
@@ -6,7 +6,8 @@ import { MAIN_ROOM_ID } from './rooms.js';
 import { counters } from './metrics-registry.js';
 
 /**
- * Hourly background growth tick. Applies probabilistic rules to aged polyps:
+ * Hourly background growth tick. Applies probabilistic rules to aged polyps,
+ * up to SIM_MAX_PER_KIND of each decoration:
  * - Polyps older than 30 days have a small chance per tick of gaining a barnacle
  * - Polyps older than 60 days have a smaller chance of gaining algae
  * Broadcasts sim updates to connected clients.
@@ -80,6 +81,8 @@ export class SimWorker {
   tick(): SimDelta[] {
     const now = this.clock();
     const updates: SimDelta[] = [];
+    // Databases from before the cap (#226) can hold far more.
+    for (const kind of Object.keys(SIM_MAX_PER_KIND) as SimKind[]) this.db.capSim(kind, SIM_MAX_PER_KIND[kind]);
     for (const room of this.db.storage.rooms.list()) {
       const db = this.db.forRoom(room.id);
       if (room.id === MAIN_ROOM_ID) {
@@ -101,30 +104,19 @@ export class SimWorker {
   }
 
   private tickRoom(db: ReefDb, now: number): SimDelta[] {
-    const polyps = db.listPublicPolyps();
     const updates: SimDelta[] = [];
+    const counts = db.countSim();
+    // A coral that has its fill gains nothing more until something expires.
+    const grow = (polypId: number, kind: SimKind, chance: number, params: () => SimDelta['params']): void => {
+      if ((counts.get(`${polypId}:${kind}`) ?? 0) >= SIM_MAX_PER_KIND[kind]) return;
+      if (this.rng() < chance) updates.push({ polypId, kind, createdAt: now, params: params() });
+    };
 
-    for (const p of polyps) {
-      const ageDays = (now - p.createdAt) / 86_400_000;
-
-      if (ageDays > 30 && this.rng() < 0.02) {
-        updates.push({
-          polypId: p.id, kind: 'barnacle', createdAt: now,
-          params: { u: this.rng(), v: this.rng(), size: 0.3 + this.rng() * 0.7 },
-        });
-      }
-      if (ageDays > 60 && this.rng() < 0.01) {
-        updates.push({
-          polypId: p.id, kind: 'algae', createdAt: now,
-          params: { u: this.rng(), v: this.rng(), coverage: 0.1 + this.rng() * 0.3 },
-        });
-      }
-      if (ageDays > 90 && this.rng() < 0.005) {
-        updates.push({
-          polypId: p.id, kind: 'weather', createdAt: now,
-          params: { variance: 0.1 + this.rng() * 0.2 },
-        });
-      }
+    for (const { id, createdAt } of db.listPublicPolyps()) {
+      const ageDays = (now - createdAt) / 86_400_000;
+      if (ageDays > 30) grow(id, 'barnacle', 0.02, () => ({ u: this.rng(), v: this.rng(), size: 0.3 + this.rng() * 0.7 }));
+      if (ageDays > 60) grow(id, 'algae', 0.01, () => ({ u: this.rng(), v: this.rng(), coverage: 0.1 + this.rng() * 0.3 }));
+      if (ageDays > 90) grow(id, 'weather', 0.005, () => ({ variance: 0.1 + this.rng() * 0.2 }));
     }
 
     // Ecosystem (#117): one indexed aggregate plus a single-row upsert, so it
@@ -137,7 +129,11 @@ export class SimWorker {
     });
     // Broadcast every tick (not only when decorations grew) so clients pick
     // up fish/bleaching changes. Older clients ignore the extra field.
-    this.hub.broadcast({ type: 'sim_update', updates, ecosystem }, db.roomId);
+    // `simSince` lets a screen that stays open drop what the server has expired.
+    this.hub.broadcast({
+      type: 'sim_update', updates, ecosystem,
+      ...(this.retentionMs > 0 ? { simSince: now - this.retentionMs } : {}),
+    }, db.roomId);
     return updates;
   }
 }
