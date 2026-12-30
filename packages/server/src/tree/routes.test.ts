@@ -81,6 +81,36 @@ describe('POST /api/tree/polyp', () => {
     await close();
   });
 
+  test('returns 409 for a second root while one is live; reset still replaces it (#235)', async () => {
+    const saved = config.adminToken;
+    config.adminToken = '';
+    const { app, close } = await makeServer();
+    try {
+      const plantRoot = () => app.inject({
+        method: 'POST', url: '/api/tree/polyp',
+        payload: { variant: 'starburst', seed: 1, colorKey: 'neon-cyan', parentId: null, attachIndex: 0 },
+      });
+      const live = async () => (JSON.parse((await app.inject({ method: 'GET', url: '/api/tree' })).body) as { polyps: Array<{ id: number }> }).polyps;
+      const first = JSON.parse((await plantRoot()).body) as { id: number };
+      const second = await plantRoot();
+      assert.equal(second.statusCode, 409);
+      assert.deepEqual(JSON.parse(second.body), { error: 'root_exists' });
+      assert.deepEqual((await live()).map((p) => p.id), [first.id]);
+
+      assert.equal((await app.inject({ method: 'POST', url: '/api/tree/reset' })).statusCode, 200);
+      const [reseeded, ...others] = await live();
+      assert.notEqual(reseeded!.id, first.id);
+      assert.deepEqual(others, []);
+
+      // With the root undone, the next visitor may plant a new one.
+      await app.inject({ method: 'DELETE', url: `/api/tree/polyp/${reseeded!.id}` });
+      assert.equal((await plantRoot()).statusCode, 200);
+    } finally {
+      await close();
+      config.adminToken = saved;
+    }
+  });
+
   test('inserts a child when parentId points to a live polyp', async () => {
     const { app, close } = await makeServer();
     const root = await app.inject({
