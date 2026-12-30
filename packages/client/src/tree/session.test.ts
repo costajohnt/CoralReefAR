@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { PerspectiveCamera, Vector2, Vector3 } from 'three';
+import type { PublicTreePolyp, TreeServerMessage } from '@reef/shared';
+import treeHtml from '../../tree.html?raw';
+import { TreeSession } from './session.js';
+
+const piece = (id: number, parentId: number | null = null, attachIndex = 0): PublicTreePolyp => ({
+  id, variant: 'starburst', seed: id, colorKey: 'neon-cyan', parentId, attachIndex, attachYaw: 0, createdAt: id,
+});
+
+let server: { polyps: PublicTreePolyp[]; version: string };
+let replies: Record<string, () => unknown>;
+let holdFetch: Promise<void> | null;
+let sockets: Array<{ deliver(msg: TreeServerMessage): void }>;
+let session: TreeSession;
+const el = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const ids = (): number[] => session.reef.ids().sort((a, b) => a - b);
+const settle = async (): Promise<void> => { for (let i = 0; i < 3; i++) await new Promise((r) => { setTimeout(r, 0); }); };
+
+beforeEach(async () => {
+  document.body.innerHTML = /<body>([\s\S]*)<script/.exec(treeHtml)![1]!;
+  server = { polyps: [piece(1), piece(2, 1, 0)], version: 'v1' };
+  replies = {};
+  holdFetch = null;
+  sockets = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const reply = replies[`${init?.method ?? 'GET'} ${new URL(url, 'http://x').pathname}`];
+    const body = reply ? reply() : { serverTime: 0, ...structuredClone(server) };
+    if (!init?.method) await holdFetch;
+    return { ok: true, status: 200, json: async () => body };
+  }));
+  vi.stubGlobal('WebSocket', class {
+    constructor() { sockets.push(this); }
+    private onMessage: (ev: { data: string }) => void = () => {};
+    addEventListener(type: string, cb: (ev: { data: string }) => void): void {
+      if (type === 'message') this.onMessage = cb;
+    }
+    deliver(msg: TreeServerMessage): void { this.onMessage({ data: JSON.stringify(msg) }); }
+    close(): void {}
+  });
+  session = new TreeSession({ pickerRoot: el('picker'), hintEl: el('hint'), verb: 'Click' });
+  session.start();
+  await settle();
+});
+afterEach(() => {
+  session.stop();
+  vi.unstubAllGlobals();
+});
+
+/** Aim straight at a free attach point of piece `parentId` and click it. */
+function clickDot(parentId: number): number {
+  const slot = session.reef.getAvailableAttachPoints().find((p) => p.parentId === parentId)!;
+  const camera = new PerspectiveCamera(50, 1, 0.0001, 20);
+  camera.position.copy(slot.worldPos).add(new Vector3(0, 0, 0.012));
+  camera.lookAt(slot.worldPos);
+  session.reef.anchor.updateMatrixWorld(true);
+  camera.updateMatrixWorld(true);
+  session.pick(new Vector2(0, 0), camera);
+  return slot.index;
+}
+
+describe('TreeSession', () => {
+  test('loads the tree and says what to do', () => {
+    expect(ids()).toEqual([1, 2]);
+    expect(el('hint').textContent).toBe('Click a glowing dot to attach your piece.');
+  });
+
+  test('catches up after a reconnect', async () => {
+    server = { polyps: [piece(1), piece(3, 1, 1)], version: 'v2' };
+    sockets[0]!.deliver({ type: 'tree_hello', polypCount: 2, serverTime: 0, version: 'v2' });
+    await settle();
+    expect(ids()).toEqual([1, 3]);
+  });
+
+  test('plant and undo show at once and survive a reload that started earlier', async () => {
+    const attachIndex = clickDot(1);
+    expect(session.state.kind).toBe('placing');
+    let release!: () => void;
+    holdFetch = new Promise((r) => { release = r; });
+    sockets[0]!.deliver({ type: 'tree_hello', polypCount: 2, serverTime: 0, version: 'v2' });
+    replies['POST /api/tree/polyp'] = () => piece(9, 1, attachIndex);
+    el<HTMLButtonElement>('growBtn').click();
+    await settle();
+    expect(ids()).toEqual([1, 2, 9]);
+    release();
+    await settle();
+    expect(ids()).toEqual([1, 2, 9]);
+
+    replies['DELETE /api/tree/polyp/9'] = () => ({});
+    expect(el<HTMLButtonElement>('undoBtn').disabled).toBe(false);
+    el<HTMLButtonElement>('undoBtn').click();
+    await settle();
+    expect(ids()).toEqual([1, 2]);
+    expect(el<HTMLButtonElement>('undoBtn').disabled).toBe(true);
+  });
+
+  test('a preview goes away when someone else takes its spot', () => {
+    const attachIndex = clickDot(1);
+    sockets[0]!.deliver({ type: 'tree_polyp_added', polyp: piece(5, 1, attachIndex) });
+    expect(session.state.kind).toBe('idle');
+    expect(el('hint').textContent).toMatch(/That spot is gone/);
+  });
+
+  test('Clear keeps a piece that was planted on the new tree before the answer came', async () => {
+    replies['POST /api/tree/reset'] = () => ({ polyps: [piece(10)] });
+    el<HTMLButtonElement>('clearBtn').click();
+    sockets[0]!.deliver({ type: 'tree_reset' });
+    sockets[0]!.deliver({ type: 'tree_polyp_added', polyp: piece(10) });
+    sockets[0]!.deliver({ type: 'tree_polyp_added', polyp: piece(11, 10, 0) });
+    await settle();
+    expect(ids()).toEqual([10, 11]);
+  });
+
+  test('Reroll changes the shape and highlights it', () => {
+    clickDot(1);
+    el<HTMLButtonElement>('rerollBtn').click();
+    const { variant } = session.state.picker;
+    expect(variant).not.toBe('forked');
+    expect(document.querySelector('[data-variant].active')!.getAttribute('data-variant')).toBe(variant);
+    expect(session.state.kind).toBe('placing');
+  });
+});

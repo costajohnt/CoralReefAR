@@ -9,7 +9,6 @@ const pickerRoot = document.getElementById('picker')!;
 const statusEl = document.getElementById('status')!;
 
 const app = new TreeApp({ canvas, video, pickerRoot, statusEl });
-app.wireToolbar();
 
 startBtn.addEventListener('click', async () => {
   landing.classList.add('hidden');

@@ -1,10 +1,10 @@
 import { PerspectiveCamera, Scene, WebGLRenderer } from 'three';
-import { computeGestureFrame, type ReefState, type TouchPair } from '@reef/shared';
+import { SPECIES, computeGestureFrame, type ReefState, type Species, type TouchPair } from '@reef/shared';
 import { LiveReef } from './scene/liveReef.js';
 import { installLighting } from './scene/lighting.js';
 import { FishSchool } from './sim/fish.js';
 import { Placement } from './placement.js';
-import { Picker } from './ui/picker.js';
+import { ShapePicker } from './ui/shapePicker.js';
 import { MyPolyps } from './ui/mine.js';
 import { wireExportButton } from './ui/exportButton.js';
 import { submitPolyp, RateLimitError } from './net/api.js';
@@ -34,7 +34,7 @@ export class App {
   readonly renderer: WebGLRenderer;
   private readonly live: LiveReef;
   private readonly placement: Placement;
-  private readonly picker: Picker;
+  private readonly picker: ShapePicker<Species>;
   // Null when the page has no #undoBtn (the feature is optional UI).
   private readonly mine: MyPolyps | null;
   private readonly fish = new FishSchool();
@@ -90,7 +90,7 @@ export class App {
     this.live.reef.anchor.add(this.fish.points);
 
     this.placement = new Placement(this.live.reef, this.camera, this.live.reef.anchor);
-    this.picker = new Picker(opts.pickerRoot);
+    this.picker = new ShapePicker(opts.pickerRoot, 'data-species', SPECIES);
     const undoBtn = opts.pickerRoot.querySelector<HTMLButtonElement>('#undoBtn');
     this.mine = undoBtn
       ? new MyPolyps({
@@ -292,9 +292,9 @@ export class App {
 
     this.wireGestures();
 
-    this.picker.onChange(({ species, colorKey }) => {
+    this.picker.onChange(({ shape, colorKey }) => {
       if (this.placement.getLast()) {
-        this.placement.updateGhost(species, this.currentSeed, colorKey);
+        this.placement.updateGhost(shape, this.currentSeed, colorKey);
       }
     });
 
@@ -328,7 +328,7 @@ export class App {
     if (!this.placement.getLast()) return;
     this.currentSeed = Math.floor(Math.random() * 0xffffffff);
     const s = this.picker.get();
-    this.placement.updateGhost(s.species, this.currentSeed, s.colorKey);
+    this.placement.updateGhost(s.shape, this.currentSeed, s.colorKey);
     this.picker.setHint('New shape. Tap Grow or reroll again.');
   }
 
@@ -351,7 +351,7 @@ export class App {
     }
     this.currentSeed = Math.floor(Math.random() * 0xffffffff);
     const s = this.picker.get();
-    this.placement.showGhost(s.species, this.currentSeed, s.colorKey);
+    this.placement.showGhost(s.shape, this.currentSeed, s.colorKey);
     this.picker.setCommittable(true);
     this.picker.setHint('Happy with it? Tap Grow.');
   }
@@ -364,7 +364,7 @@ export class App {
     this.picker.setSubmitting(true);
     try {
       const saved = await submitPolyp({
-        species: s.species,
+        species: s.shape,
         seed: this.currentSeed,
         colorKey: s.colorKey,
         position: [r.position.x, r.position.y, r.position.z],

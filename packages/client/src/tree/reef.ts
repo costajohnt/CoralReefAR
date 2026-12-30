@@ -1,11 +1,11 @@
-import { Box3, Group, Matrix4, Mesh, Quaternion, Vector3 } from 'three';
+import { Group, Matrix4, Quaternion, Vector3, type Box3, type Mesh } from 'three';
 import type { AttachPoint, PublicTreePolyp } from '@reef/shared';
+import { disposeTree } from '../scene/dispose.js';
 import { generateTreeVariantMesh } from './variants.js';
 
 interface RegisteredPiece {
   polyp: PublicTreePolyp;
   mesh: Mesh;
-  localAttachPoints: AttachPoint[];
   worldAttachPoints: AttachPoint[];
   worldBox: Box3;
 }
@@ -18,7 +18,7 @@ interface RegisteredPiece {
  * the child's local +Y aligns with the parent attach-point normal.
  *
  * Insertion order requirement: parents must be added before children.
- * The caller (Task 23) is responsible for ordering (e.g., sort by createdAt ASC).
+ * The caller is responsible for ordering (e.g., sort by createdAt ASC).
  */
 export class TreeReef {
   readonly anchor: Group = new Group();
@@ -26,12 +26,17 @@ export class TreeReef {
   /** Tracks which (parentId/attachIndex) slots have been claimed by a child piece. */
   private claimedSlots = new Set<string>();
 
+  /** `finish` completes each new piece, for example with its shaders. */
+  constructor(private readonly finish?: (mesh: Mesh, polyp: PublicTreePolyp) => void) {}
+
+  ids(): number[] { return [...this.byId.keys()]; }
+
   /**
    * Bulk load: add each piece, skipping (and logging) any that throw, so one
    * bad row (e.g. an attach index the parent lacks) cannot abort the whole
    * tree. Descendants of a skipped piece are skipped too (parent missing).
    */
-  addPieces(polyps: PublicTreePolyp[]): void {
+  addPieces(polyps: readonly PublicTreePolyp[]): void {
     for (const polyp of polyps) {
       try {
         this.addPiece(polyp);
@@ -91,6 +96,7 @@ export class TreeReef {
     // Apply world transform directly to the mesh's vertex data.
     // After this call, the mesh is already in world space (under anchor).
     generated.mesh.applyMatrix4(matrix);
+    this.finish?.(generated.mesh, polyp);
     this.anchor.add(generated.mesh);
 
     // Transform local attach points into world space using the same matrix.
@@ -112,7 +118,6 @@ export class TreeReef {
     this.byId.set(polyp.id, {
       polyp,
       mesh: generated.mesh,
-      localAttachPoints: generated.attachPointsLocal,
       worldAttachPoints,
       worldBox,
     });
@@ -128,7 +133,7 @@ export class TreeReef {
     if (!entry) return;
 
     this.anchor.remove(entry.mesh);
-    disposeMeshTree(entry.mesh);
+    disposeTree(entry.mesh);
 
     this.byId.delete(id);
 
@@ -141,7 +146,7 @@ export class TreeReef {
   clear(): void {
     for (const entry of this.byId.values()) {
       this.anchor.remove(entry.mesh);
-      disposeMeshTree(entry.mesh);
+      disposeTree(entry.mesh);
     }
     this.byId.clear();
     this.claimedSlots.clear();
@@ -207,20 +212,4 @@ export class TreeReef {
 
     return out;
   }
-}
-
-/** Disposes a mesh plus every Mesh descendant (e.g. the joint sphere child
- *  added by generateTreeVariantMesh). Avoids geometry/material leaks. */
-function disposeMeshTree(root: Mesh): void {
-  root.traverse((obj) => {
-    if ((obj as Mesh).isMesh) {
-      const m = obj as Mesh;
-      m.geometry.dispose();
-      if (Array.isArray(m.material)) {
-        for (const mat of m.material) mat.dispose();
-      } else {
-        (m.material as { dispose: () => void }).dispose();
-      }
-    }
-  });
 }
