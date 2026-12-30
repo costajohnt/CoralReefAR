@@ -117,6 +117,7 @@ export class TreeApp {
     await this.tracker.start();
     if (!this.anchored) this.setStatus('Looking for the marker…');
 
+    document.getElementById('toolbar')?.classList.add('visible');
     this.session.start();
     if (!this.engineLoop) requestAnimationFrame((t) => this.loop(t));
   }
