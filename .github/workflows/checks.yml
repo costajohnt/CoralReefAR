@@ -141,7 +141,8 @@ jobs:
           curl -fsS -o plain.js "$url"
           test "$(wc -c < small.br)" -lt "$(wc -c < plain.js)"
           # Pages have no hash in their names, so they must not be kept.
-          if curl -fsS -o /dev/null -D - http://localhost:8787/ar.html | grep -i immutable; then exit 1; fi
+          page=$(curl -fsS -o /dev/null -D - http://localhost:8787/tree.html)
+          if echo "$page" | grep -i immutable; then exit 1; fi
 
       - name: Server logs and cleanup
         if: always()
