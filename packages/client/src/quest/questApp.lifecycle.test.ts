@@ -316,7 +316,7 @@ describe('QuestApp failed and interrupted starts (#225)', () => {
 
   it.each(['anchor', 'reef'] as const)('a live %s failure can be left by exiting and entering again', async (what) => {
     const { app } = makeApp();
-    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    if (what === 'reef') fetchMock.mockRejectedValueOnce(new Error('offline'));
     const s = makeSession();
     await enter(app, s);
     s.pinch();
