@@ -1,5 +1,6 @@
 import { assertProductionAdminTokenSafe } from './adminToken.js';
 import { assertProductionCorsSafe } from './cors.js';
+import { assertNumericSettings } from './numericSettings.js';
 
 export const config = {
   port: Number(process.env.PORT ?? 8787),
@@ -43,6 +44,8 @@ export const config = {
   // posture). Set e.g. 1000 in production. Staleness is bounded by this value;
   // WS keeps connected clients live regardless.
   readCacheTtlMs: Number(process.env.READ_CACHE_TTL_MS ?? 0),
+  // How often the sim ticks and a snapshot is taken. Each also runs at boot if
+  // its last run is older than this (see sim.ts).
   simIntervalMs: Number(process.env.SIM_INTERVAL_MS ?? 3_600_000),
   snapshotIntervalMs: Number(process.env.SNAPSHOT_INTERVAL_MS ?? 86_400_000),
   // Sim deltas (barnacle/algae/weather decorations) older than this are pruned
@@ -108,80 +111,8 @@ export const config = {
   clientDistDir: process.env.CLIENT_DIST_DIR,
 };
 
-// Fail loud on a malformed SIM_RETENTION_MS rather than silently coercing to
-// NaN, which would disable pruning and quietly re-introduce the unbounded
-// sim_state growth this knob exists to prevent.
-if (!Number.isFinite(config.simRetentionMs) || config.simRetentionMs < 0) {
-  throw new Error(
-    `SIM_RETENTION_MS must be a non-negative number of milliseconds (0 disables pruning), ` +
-      `got ${JSON.stringify(process.env.SIM_RETENTION_MS)}`,
-  );
-}
-
-// Rate-limit knobs: a typo like RATE_LIMIT_MAX=1x used to coerce to NaN, which
-// fails every `> 0` check and silently turns the limit off.
-if (!Number.isInteger(config.rateLimitWindowMs) || config.rateLimitWindowMs <= 0) {
-  throw new Error(
-    `RATE_LIMIT_WINDOW_MS must be a positive integer number of milliseconds, ` +
-      `got ${JSON.stringify(process.env.RATE_LIMIT_WINDOW_MS)}`,
-  );
-}
-
-if (!Number.isInteger(config.wsMaxClients) || config.wsMaxClients < 0) {
-  throw new Error(
-    `WS_MAX_CLIENTS must be a non-negative integer (0 = unlimited), ` +
-      `got ${JSON.stringify(process.env.WS_MAX_CLIENTS)}`,
-  );
-}
-
-for (const [name, value] of [
-  ['RATE_LIMIT_MAX', config.rateLimitMax],
-  ['RATE_LIMIT_IP_MAX', config.rateLimitIpMax],
-  ['QUEST_RATE_LIMIT_MAX', config.questRateLimitMax],
-  ['READ_RATE_LIMIT_PER_MIN', config.readRateLimitPerMin],
-  ['WS_MAX_CLIENTS_PER_ROOM', config.wsMaxClientsPerRoom],
-  ['WS_MAX_CLIENTS_PER_IP', config.wsMaxClientsPerIp],
-  ['ROOM_MAX_POLYPS', config.roomMaxPolyps],
-  ['PRESENCE_MAX_VISITORS', config.presenceMaxVisitors],
-] as const) {
-  if (!Number.isInteger(value) || value < 0) {
-    throw new Error(
-      `${name} must be a non-negative integer (0 = off), got ${JSON.stringify(process.env[name])}`,
-    );
-  }
-}
-
-if (!Number.isInteger(config.maxRooms) || config.maxRooms < 1) {
-  throw new Error(`MAX_ROOMS must be a positive integer, got ${JSON.stringify(process.env.MAX_ROOMS)}`);
-}
-
-if (!Number.isInteger(config.snapshotRetentionCount) || config.snapshotRetentionCount < 0) {
-  throw new Error(
-    `SNAPSHOT_RETENTION_COUNT must be a non-negative integer (0 keeps all), ` +
-      `got ${JSON.stringify(process.env.SNAPSHOT_RETENTION_COUNT)}`,
-  );
-}
-
-if (!Number.isFinite(config.readCacheTtlMs) || config.readCacheTtlMs < 0) {
-  throw new Error(
-    `READ_CACHE_TTL_MS must be a non-negative number of milliseconds (0 disables), ` +
-      `got ${JSON.stringify(process.env.READ_CACHE_TTL_MS)}`,
-  );
-}
-
-if (!Number.isInteger(config.undoRateLimitPerMin) || config.undoRateLimitPerMin < 0) {
-  throw new Error(
-    `UNDO_RATE_LIMIT_PER_MIN must be a non-negative integer (0 = off), ` +
-      `got ${JSON.stringify(process.env.UNDO_RATE_LIMIT_PER_MIN)}`,
-  );
-}
-
-if (!Number.isInteger(config.trustProxyHops) || config.trustProxyHops < 0) {
-  throw new Error(
-    `TRUST_PROXY_HOPS must be a non-negative integer (0 = no proxy), ` +
-      `got ${JSON.stringify(process.env.TRUST_PROXY_HOPS)}`,
-  );
-}
+// Every number above, against the ranges in numericSettings.ts.
+assertNumericSettings(config, process.env);
 
 // A name no request can carry would silently leave every visitor on the
 // fallback address, which on Fly means one shared rate-limit bucket.
@@ -189,23 +120,6 @@ if (!/^[a-z0-9-]*$/.test(config.trustedClientIpHeader)) {
   throw new Error(
     `TRUSTED_CLIENT_IP_HEADER must be a single header name such as fly-client-ip (empty = off), ` +
       `got ${JSON.stringify(process.env.TRUSTED_CLIENT_IP_HEADER)}`,
-  );
-}
-
-// Fail loud on a malformed TREE_ROOT_SEED rather than seeding with NaN or an
-// out-of-range value. mulberry32 does `(seed | 0) >>> 0`, so an integer outside
-// [0, 2^32) is silently truncated to a different effective seed — which would
-// break the "the logged seed reproduces the root" invariant this knob exists
-// for. Bound it to the same domain the random path uses (0..0xffffffff).
-if (
-  config.treeRootSeed !== undefined &&
-  (!Number.isInteger(config.treeRootSeed) ||
-    config.treeRootSeed < 0 ||
-    config.treeRootSeed > 0xffffffff)
-) {
-  throw new Error(
-    `TREE_ROOT_SEED must be an integer in [0, 4294967295] when set (unset = random root), ` +
-      `got ${JSON.stringify(process.env.TREE_ROOT_SEED)}`,
   );
 }
 

@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config } from './config.js';
+import { NUMERIC_SETTINGS, assertNumericSettings } from './numericSettings.js';
 
 // config.ts validates at import time, so each case boots a child process.
 function bootWith(env: Record<string, string>): { status: number | null; stderr: string } {
@@ -14,24 +16,40 @@ function bootWith(env: Record<string, string>): { status: number | null; stderr:
   return { status: r.status, stderr: r.stderr };
 }
 
-test('config: malformed rate-limit knobs fail loud instead of disabling the limit (audit M2)', () => {
-  for (const [name, bad] of [
-    ['RATE_LIMIT_MAX', '1x'],
-    ['RATE_LIMIT_IP_MAX', '-1'],
-    ['QUEST_RATE_LIMIT_MAX', '2.5'],
-    ['READ_RATE_LIMIT_PER_MIN', '6o'],
-    ['PRESENCE_MAX_VISITORS', 'abc'],
-    ['WS_MAX_CLIENTS_PER_IP', '5o'],
-    ['TRUSTED_CLIENT_IP_HEADER', 'fly client ip'],
-    ['TRUSTED_CLIENT_IP_HEADER', 'fly-client-ip,x-real-ip'],
-    ['SIM_INTERVAL_MS', '1h'],
-    ['SNAPSHOT_INTERVAL_MS', '8640000000'], // over 2^31-1, which Node turns into 1 ms
-    ['RATE_LIMIT_WINDOW_MS', '0'],
-    ['RATE_LIMIT_WINDOW_MS', 'abc'],
-  ] as const) {
-    const r = bootWith({ [name]: bad });
-    assert.notEqual(r.status, 0, `${name}=${JSON.stringify(bad)} must refuse to boot`);
-    assert.match(r.stderr, new RegExp(name));
+test('config: a malformed value for any numeric setting refuses to boot (audit M2, #236)', () => {
+  for (const { env } of NUMERIC_SETTINGS) {
+    const r = bootWith({ [env]: '1x' });
+    assert.notEqual(r.status, 0, `${env}=1x must refuse to boot`);
+    assert.match(r.stderr, new RegExp(`${env} must be an integer`));
+  }
+});
+
+test('config: every numeric setting is held to its range', () => {
+  for (const { env, key, min, max } of NUMERIC_SETTINGS) {
+    const check = (value: number) => () => assertNumericSettings({ ...config, [key]: value }, {});
+    assert.doesNotThrow(check(min), `${env}=${min}`);
+    for (const bad of [min - 1, min + 0.5, NaN, Infinity]) assert.throws(check(bad), new RegExp(env), `${env}=${bad}`);
+    if (max === undefined) continue;
+    assert.doesNotThrow(check(max), `${env}=${max}`);
+    assert.throws(check(max + 1), new RegExp(env), `${env}=${max + 1}`);
+  }
+  // Above 2^31-1 Node would fire the timer every millisecond.
+  for (const env of ['SIM_INTERVAL_MS', 'SNAPSHOT_INTERVAL_MS']) {
+    assert.equal(NUMERIC_SETTINGS.find((s) => s.env === env)?.max, 2_147_483_647);
+  }
+});
+
+test('config: every number in config has a row in the table', () => {
+  const listed = new Set<string>(NUMERIC_SETTINGS.map((s) => s.key));
+  const missing = Object.entries(config).filter(([k, v]) => typeof v === 'number' && !listed.has(k)).map(([k]) => k);
+  assert.deepEqual(missing, []);
+});
+
+test('config: a malformed TRUSTED_CLIENT_IP_HEADER refuses to boot', () => {
+  for (const bad of ['fly client ip', 'fly-client-ip,x-real-ip']) {
+    const r = bootWith({ TRUSTED_CLIENT_IP_HEADER: bad });
+    assert.notEqual(r.status, 0, bad);
+    assert.match(r.stderr, /TRUSTED_CLIENT_IP_HEADER/);
   }
 });
 

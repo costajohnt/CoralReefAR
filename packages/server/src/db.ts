@@ -79,10 +79,12 @@ export class ReefDb {
     insertSim: Database.Statement;
     insertSnapshot: Database.Statement;
     listSnapshots: Database.Statement;
+    lastSnapshotAt: Database.Statement;
     getSnapshot: Database.Statement;
     pruneSnapshots: Database.Statement;
     ecoInputs: Database.Statement;
     getEcosystem: Database.Statement;
+    ecosystemUpdatedAt: Database.Statement;
     saveEcosystem: Database.Statement;
   };
 
@@ -176,6 +178,7 @@ export class ReefDb {
       listSnapshots: this.db.prepare(
         'SELECT id, taken_at as takenAt, polyp_count as polypCount FROM snapshots WHERE room_id = ? ORDER BY taken_at ASC',
       ),
+      lastSnapshotAt: this.db.prepare('SELECT MAX(taken_at) AS t FROM snapshots WHERE room_id = ?'),
       getSnapshot: this.db.prepare(
         'SELECT id, taken_at as takenAt, polyp_count as polypCount, state_json as stateJson FROM snapshots WHERE id = ? AND room_id = ?',
       ),
@@ -189,6 +192,7 @@ export class ReefDb {
          FROM polyps WHERE room_id = ? AND deleted = 0`,
       ),
       getEcosystem: this.db.prepare('SELECT state_json AS stateJson FROM ecosystem_state_v2 WHERE room_id = ?'),
+      ecosystemUpdatedAt: this.db.prepare('SELECT updated_at AS t FROM ecosystem_state_v2 WHERE room_id = ?'),
       saveEcosystem: this.db.prepare(
         `INSERT INTO ecosystem_state_v2 (room_id, state_json, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(room_id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
@@ -402,6 +406,11 @@ export class ReefDb {
     return row ? (JSON.parse(row.stateJson) as EcosystemState) : null;
   }
 
+  /** When the ecosystem last stepped, or null before the first sim tick. */
+  ecosystemUpdatedAt(): number | null {
+    return (this.stmt.ecosystemUpdatedAt.get(this.roomId) as { t: number } | undefined)?.t ?? null;
+  }
+
   saveEcosystem(state: EcosystemState): void {
     this.stmt.saveEcosystem.run(this.roomId, JSON.stringify(state), state.computedAt);
   }
@@ -413,6 +422,11 @@ export class ReefDb {
 
   listSnapshots(): Array<{ id: number; takenAt: number; polypCount: number }> {
     return this.stmt.listSnapshots.all(this.roomId) as Array<{ id: number; takenAt: number; polypCount: number }>;
+  }
+
+  /** When the newest snapshot was taken, or null if there is none. */
+  lastSnapshotAt(): number | null {
+    return (this.stmt.lastSnapshotAt.get(this.roomId) as { t: number | null }).t;
   }
 
   getSnapshot(id: number): { id: number; takenAt: number; polypCount: number; stateJson: string } | undefined {

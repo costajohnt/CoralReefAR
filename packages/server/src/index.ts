@@ -205,6 +205,7 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
 async function main(): Promise<void> {
   const { app, db, hub, treeHub, presence } = await makeServer();
 
+  // Sim first: if both are overdue, the snapshot then records the stepped reef.
   const sim = new SimWorker(db, hub, config.simIntervalMs, config.simRetentionMs);
   sim.onError = (err) => app.log.error({ err }, 'sim tick failed');
   sim.start();
