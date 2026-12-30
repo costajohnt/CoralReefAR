@@ -1,4 +1,4 @@
-import type { Polyp, ReefState } from '@reef/shared';
+import type { PublicPolyp, ReefState } from '@reef/shared';
 import type { PolypInputPayload } from '@reef/shared';
 import { OWNER_HEADER } from '@reef/shared';
 import { getOwnerToken } from './owner.js';
@@ -17,7 +17,7 @@ async function ownerHeaders(): Promise<Record<string, string>> {
   return token ? { [OWNER_HEADER]: token } : {};
 }
 
-export async function submitPolyp(input: PolypInputPayload): Promise<Polyp> {
+export async function submitPolyp(input: PolypInputPayload): Promise<PublicPolyp> {
   const r = await fetch(apiUrl('/reef/polyp'), {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(await ownerHeaders()) },
@@ -29,7 +29,7 @@ export async function submitPolyp(input: PolypInputPayload): Promise<Polyp> {
   }
   await throwIfRoomError(r);
   if (!r.ok) throw new Error(`submitPolyp ${r.status}`);
-  return r.json() as Promise<Polyp>;
+  return r.json() as Promise<PublicPolyp>;
 }
 
 export class RateLimitError extends Error {
