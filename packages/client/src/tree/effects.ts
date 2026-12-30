@@ -10,6 +10,7 @@ export interface EffectsDeps {
   picker: ShapePicker<TreeVariant>;
   hintEl: HTMLElement;
   verb: 'Click' | 'Tap';
+  current: () => TreeState;
   /** Called by async callbacks inside effects to drive state transitions. */
   dispatch: (action: TreeAction) => void;
   // Our own changes, shown without waiting for the socket.
@@ -35,6 +36,9 @@ export interface Effects {
 export function createEffects(deps: EffectsDeps): Effects {
   return {
     apply(prev: TreeState, next: TreeState, action: TreeAction): void {
+      // However a submit ends, the buttons come back.
+      if (prev.kind === 'submitting' && next.kind !== 'submitting') deps.picker.setSubmitting(false);
+
       // Entering placing from elsewhere, or changing slot/variant/seed/color
       // within placing → re-show the ghost and refresh indicators hint.
       if (
@@ -50,13 +54,13 @@ export function createEffects(deps: EffectsDeps): Effects {
           next.attachIndex,
           next.yawRad,
         );
+        deps.dispatch({ type: ghost ? 'PLACEMENT_OK' : 'PLACEMENT_BLOCKED' });
+        deps.picker.setCommittable(ghost !== null);
+        // After a failed Grow the hint says why; leave it.
+        if (action.type === 'COMMIT_REJECTED') return;
         if (ghost) {
-          deps.dispatch({ type: 'PLACEMENT_OK' });
-          deps.picker.setCommittable(true);
-          deps.hintEl.textContent = 'Happy with it? Click Grow.';
+          deps.hintEl.textContent = `Happy with it? ${deps.verb} Grow.`;
         } else {
-          deps.dispatch({ type: 'PLACEMENT_BLOCKED' });
-          deps.picker.setCommittable(false);
           deps.hintEl.textContent = 'Adding this piece here would touch another spot. Try a different piece.';
         }
         return;
@@ -95,6 +99,12 @@ export function createEffects(deps: EffectsDeps): Effects {
       // Grow: placing → submitting. Fire the POST and wire its resolution.
       if (prev.kind === 'placing' && next.kind === 'submitting') {
         deps.picker.setSubmitting(true);
+        // A reset may end this submit and the visitor may start another; a late
+        // answer must not settle that one.
+        const stillWaiting = (): boolean => {
+          const s = deps.current();
+          return s.kind === 'submitting' && s.seed === next.seed;
+        };
         submitTreePolyp(
           {
             variant: next.picker.variant,
@@ -107,9 +117,10 @@ export function createEffects(deps: EffectsDeps): Effects {
         ).then(
           (polyp) => {
             deps.add(polyp);
-            deps.dispatch({ type: 'COMMIT_RESOLVED', polypId: polyp.id });
+            if (stillWaiting()) deps.dispatch({ type: 'COMMIT_RESOLVED', polypId: polyp.id });
           },
           (err: unknown) => {
+            if (!stillWaiting()) return;
             const msg = err instanceof Error ? err.message : String(err);
             deps.hintEl.textContent = `Grow failed: ${msg}`;
             deps.dispatch({ type: 'COMMIT_REJECTED', error: msg });
@@ -126,19 +137,8 @@ export function createEffects(deps: EffectsDeps): Effects {
         action.type === 'COMMIT_RESOLVED'
       ) {
         deps.placement.reset();
-        deps.picker.setSubmitting(false);
         deps.picker.setCommittable(false);
         deps.hintEl.textContent = `Grown! ${deps.verb} another dot to plant again.`;
-        return;
-      }
-
-      // Commit rejected: submitting → placing. Hint was set by the reject
-      // callback above; just unwind the submitting UI.
-      if (
-        prev.kind === 'submitting' && next.kind === 'placing' &&
-        action.type === 'COMMIT_REJECTED'
-      ) {
-        deps.picker.setSubmitting(false);
         return;
       }
 
@@ -222,7 +222,6 @@ export function createEffects(deps: EffectsDeps): Effects {
           deps.hintEl.textContent = 'Tree was reset by another user.';
         } else if (prev.kind === 'submitting') {
           deps.placement.reset();
-          deps.picker.setSubmitting(false);
           deps.picker.setCommittable(false);
           deps.hintEl.textContent = 'Tree was reset by another user.';
         } else if (prev.kind === 'resetting') {

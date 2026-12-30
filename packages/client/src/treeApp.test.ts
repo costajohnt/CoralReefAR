@@ -50,6 +50,7 @@ describe('TreeApp on the marker path (#219)', () => {
     expect(getUserMedia).not.toHaveBeenCalled();
     expect(raf).not.toHaveBeenCalled();
     expect(el('status').textContent).toMatch(/Looking for the marker/);
+    expect(el('toolbar').classList.contains('visible')).toBe(true);
 
     const projection = new Matrix4().makePerspective(-1, 1, 1, -1, 1, 10).elements;
     fake.bridge().onUpdate({ processCpuResult: { reality: {

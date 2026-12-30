@@ -66,6 +66,7 @@ export class TreeSession {
       picker: this.picker,
       hintEl: opts.hintEl,
       verb: opts.verb,
+      current: () => this.current,
       dispatch: (action) => this.dispatch(action),
       add: (polyp) => {
         this.planted.add(polyp.id);
@@ -85,6 +86,7 @@ export class TreeSession {
       },
       reconcile: (tree, first) => this.reconcile(tree, first),
       apply: (msg) => this.apply(msg),
+      onHello: () => this.planted.clear(),
       canRetry: (err) => !(err instanceof RoomError),
       onFailed: (err, loaded) => this.onLoadFailed(err, loaded),
     });
@@ -133,7 +135,18 @@ export class TreeSession {
     this.current = reduce(prev, action);
     if (this.current === prev) return;
     this.effects.apply(prev, this.current, action);
+    // The spot may have been taken while the answer was on its way.
+    if (action.type === 'COMMIT_REJECTED') this.refresh();
+    if (action.type === 'COMMIT_RESOLVED' || action.type === 'UNDO_REJECTED') this.dropImpossibleUndo();
     if (this.undoBtn) this.undoBtn.disabled = !(this.current.kind === 'idle' && this.current.lastCommittedId !== null);
+  }
+
+  /** The server only deletes a piece that is still there and has no children. */
+  private dropImpossibleUndo(): void {
+    if (this.current.kind === 'undoing' || this.current.lastCommittedId === null) return;
+    const id = this.current.lastCommittedId;
+    const hasChild = [...this.reef.allPieces()].some(({ polyp }) => polyp.parentId === id);
+    if (hasChild || !this.reef.getPiece(id)) this.dispatch({ type: 'LAST_COMMITTED_INVALIDATED' });
   }
 
   private attachHint(): string { return `${this.opts.verb} a glowing dot to attach your piece.`; }
@@ -198,7 +211,8 @@ export class TreeSession {
   }
 
   private add(polyps: readonly PublicTreePolyp[]): void {
-    this.reef.addPieces([...polyps].sort((a, b) => a.createdAt - b.createdAt || a.id - b.id));
+    // Ids only grow, so parents come before their children.
+    this.reef.addPieces([...polyps].sort((a, b) => a.id - b.id));
     // The server only deletes leaves, so a child on our last piece ends its undo.
     if (addedPolypsInvalidateUndo(this.current, polyps)) this.dispatch({ type: 'LAST_COMMITTED_INVALIDATED' });
     this.refresh();
@@ -212,8 +226,10 @@ export class TreeSession {
 
   /** The server cleared the tree and answered with what is left. */
   private reset(polyps: readonly PublicTreePolyp[]): void {
-    // Ids only grow, so anything newer was planted on the new tree already.
+    // Anything newer was planted on the new tree already, unless it is another
+    // root: then someone cleared again, and this answer is the old tree.
     const oldest = Math.min(...polyps.map((p) => p.id));
+    for (const { polyp } of this.reef.allPieces()) if (polyp.parentId === null && polyp.id > oldest) return;
     for (const id of this.reef.ids()) if (id < oldest) this.reef.removePiece(id);
     this.add(polyps);
   }
