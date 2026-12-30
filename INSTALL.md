@@ -37,7 +37,9 @@ tree routes (`POST /api/tree/reset`, `DELETE /api/tree/polyp/:id`). In
 production, which is what compose runs, the server refuses to start if the
 token is empty, still the `.env.example` placeholder, or shorter than 32
 characters. (Outside production an empty token is allowed and leaves the
-tree routes open, so the in-app Clear/Undo buttons work.) `CLOUDFLARE_TUNNEL_TOKEN` comes from the Cloudflare Zero Trust
+tree routes open, so the in-app Clear/Undo buttons work.)
+
+`CLOUDFLARE_TUNNEL_TOKEN` comes from the Cloudflare Zero Trust
 dashboard (see step 4).
 
 ## 2. Client hosting
