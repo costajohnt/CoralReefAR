@@ -1,16 +1,8 @@
-import {
-  PerspectiveCamera,
-  Raycaster,
-  Scene,
-  Vector2,
-  WebGLRenderer,
-  type Mesh,
-} from 'three';
+import { PerspectiveCamera, Scene, Vector2, WebGLRenderer } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { PublicTreePolyp } from '@reef/shared';
-import { installSway } from './scene/currentSway.js';
-import { installTreePulse } from './tree/pulse.js';
+import { computeOrbitPose } from './playground/autoOrbit.js';
 import { readTreeConfig } from './tree/config.js';
+import { installDragRotate } from './tree/dragRotate.js';
 import {
   createTreePedestal,
   createBloomComposer,
@@ -18,23 +10,7 @@ import {
   createUnderwaterFog,
   installUnderwaterLighting,
 } from './tree/scene.js';
-import { TreeReef } from './tree/reef.js';
-import { AttachIndicators } from './tree/indicators.js';
-import { TreePlacement } from './tree/placement.js';
-import { fetchTree, TreeSocket, defaultTreeWsUrl, hideAdminOnlyControls } from './tree/api.js';
-import { RoomError, roomLabel, showRoomBadge } from './net/room.js';
-import { TREE_VARIANTS, TreePicker } from './ui/treePicker.js';
-import { computeOrbitPose } from './playground/autoOrbit.js';
-import { installSeaLife } from './tree/seaLife.js';
-import {
-  addedPolypsInvalidateUndo,
-  initialState,
-  reduce,
-  type TreeAction,
-  type TreeState,
-} from './tree/state.js';
-import { createEffects } from './tree/effects.js';
-import { installDragRotate } from './tree/dragRotate.js';
+import { TreeSession } from './tree/session.js';
 
 // ------------------------------------------------------------------
 // Config + canvas
@@ -75,116 +51,14 @@ controls.enableDamping = true;
 const bloomSetup = createBloomComposer(renderer, scene, camera);
 
 // ------------------------------------------------------------------
-// Tree content + placement
+// The tree and its controls
 // ------------------------------------------------------------------
-const treeReef = new TreeReef();
-scene.add(treeReef.anchor);
-
-const attachIndicators = new AttachIndicators();
-scene.add(attachIndicators.group);
-
-const placement = new TreePlacement(treeReef);
-scene.add(placement.ghostAnchor);
-
-// ------------------------------------------------------------------
-// Sway/pulse effect installer (used on every newly-added piece).
-// ------------------------------------------------------------------
-const SWAY_INSTALLED = Symbol('sway-installed');
-const PULSE_INSTALLED = Symbol('pulse-installed');
-const swayClock = { value: 0 };
-
-function installEffectsOnNewPieces(): void {
-  for (const { polyp, mesh } of treeReef.allPieces()) {
-    const flags = mesh.userData as Record<PropertyKey, unknown>;
-    if (!flags[SWAY_INSTALLED]) {
-      installSway(mesh as Mesh, swayClock);
-      flags[SWAY_INSTALLED] = true;
-    }
-    if (!flags[PULSE_INSTALLED]) {
-      installTreePulse(mesh as Mesh, swayClock, polyp.seed);
-      flags[PULSE_INSTALLED] = true;
-    }
-  }
-}
-
-function addPiecesAndRefresh(polyps: PublicTreePolyp[]): void {
-  const sorted = [...polyps].sort((a, b) => a.createdAt - b.createdAt);
-  treeReef.addPieces(sorted);
-  installEffectsOnNewPieces();
-  attachIndicators.refresh(treeReef.getAvailableAttachPoints());
-  // A child loaded over HTTP (not just over WS) also invalidates our undo.
-  if (addedPolypsInvalidateUndo(state, sorted)) {
-    dispatch({ type: 'LAST_COMMITTED_INVALIDATED' });
-  }
-}
-
-// ------------------------------------------------------------------
-// Spawnable sea life — empty by default.
-// ------------------------------------------------------------------
-// Spawnable sea life + its panel UI (shared with the AR tree entry).
-const seaLife = installSeaLife(treeReef.anchor);
-
-// ------------------------------------------------------------------
-// Picker + state machine
-// ------------------------------------------------------------------
-const pickerRoot = document.getElementById('picker')!;
-const picker = new TreePicker(pickerRoot);
-const hintEl = document.getElementById('hint')!;
-
-const effects = createEffects({
-  placement, treeReef, indicators: attachIndicators, picker,
-  hintEl,
-  dispatch: (action) => dispatch(action),
-  addPiecesAndRefresh,
+const session = new TreeSession({
+  pickerRoot: document.getElementById('picker')!,
+  hintEl: document.getElementById('hint')!,
+  verb: 'Click',
 });
-
-let state: TreeState = initialState(picker.get());
-
-function dispatch(action: TreeAction): void {
-  const prev = state;
-  state = reduce(state, action);
-  if (state !== prev) {
-    effects.apply(prev, state, action);
-    refreshUndoBtn();
-  }
-}
-
-// Wire picker → dispatch.
-picker.onChange((sel) => {
-  const current = state.picker;
-  if (sel.variant !== current.variant) {
-    const seed = Math.floor(Math.random() * 0xffffffff);
-    dispatch({ type: 'VARIANT_CHOSEN', variant: sel.variant, seed });
-  }
-  if (sel.colorKey !== current.colorKey) {
-    dispatch({ type: 'COLOR_CHOSEN', colorKey: sel.colorKey });
-  }
-});
-picker.onReroll(() => {
-  if (state.kind !== 'placing') return;
-  const options = TREE_VARIANTS.filter((v) => v !== state.picker.variant);
-  const variant = options[Math.floor(Math.random() * options.length)]!;
-  const seed = Math.floor(Math.random() * 0xffffffff);
-  dispatch({ type: 'REROLL_CLICKED', variant, seed });
-});
-picker.onCancel(() => dispatch({ type: 'CANCEL_CLICKED' }));
-picker.onCommit(() => dispatch({ type: 'GROW_CLICKED' }));
-
-// ------------------------------------------------------------------
-// Toolbar → dispatch / direct spawn
-// ------------------------------------------------------------------
-const clearBtn = document.getElementById('clearBtn') as HTMLButtonElement | null;
-const undoBtn = document.getElementById('undoBtn') as HTMLButtonElement | null;
-
-if (clearBtn) clearBtn.addEventListener('click', () => dispatch({ type: 'CLEAR_CLICKED' }));
-if (undoBtn) undoBtn.addEventListener('click', () => dispatch({ type: 'UNDO_CLICKED' }));
-// The sea-life panel + spawnable creatures are wired by installSeaLife above.
-
-// Undo button enabled/disabled: update after every dispatch
-function refreshUndoBtn(): void {
-  if (!undoBtn) return;
-  undoBtn.disabled = !(state.kind === 'idle' && state.lastCommittedId !== null);
-}
+scene.add(session.reef.anchor);
 
 // ------------------------------------------------------------------
 // Pointer-drag: rotate ghost in place instead of orbiting while placing.
@@ -195,12 +69,12 @@ let suppressNextClick = false;
 // blocked there's no ghost on-screen, so drags fall through to OrbitControls
 // (camera orbit) rather than being captured for a no-op GHOST_ROTATED dispatch.
 installDragRotate(canvas, {
-  canRotate: () => state.kind === 'placing' && !state.blocked,
+  canRotate: () => session.state.kind === 'placing' && !session.state.blocked,
   keepControlsEnabled: config.mode === 'screen',
   setControlsEnabled: (enabled) => {
     controls.enabled = enabled;
   },
-  onRotate: (deltaRad) => dispatch({ type: 'GHOST_ROTATED', deltaRad }),
+  onRotate: (deltaRad) => session.dispatch({ type: 'GHOST_ROTATED', deltaRad }),
   onDragEnd: (moved) => {
     suppressNextClick = moved;
   },
@@ -210,10 +84,7 @@ installDragRotate(canvas, {
 // Click (attach-orb pick) — interactive mode only
 // ------------------------------------------------------------------
 if (config.mode === 'interactive') {
-  picker.show();
-  const raycaster = new Raycaster();
-  raycaster.params.Points = { threshold: 0.01 };
-
+  session.picker.show();
   canvas.addEventListener('click', (ev) => {
     if (suppressNextClick) { suppressNextClick = false; return; }
     const rect = canvas.getBoundingClientRect();
@@ -221,24 +92,7 @@ if (config.mode === 'interactive') {
       ((ev.clientX - rect.left) / rect.width) * 2 - 1,
       -(((ev.clientY - rect.top) / rect.height) * 2 - 1),
     );
-    raycaster.setFromCamera(ndc, camera);
-    const intersects = raycaster.intersectObjects(attachIndicators.group.children, false);
-    if (intersects.length === 0) {
-      if (state.kind === 'idle') {
-        hintEl.textContent = 'Click a glowing dot to attach your piece.';
-      }
-      return;
-    }
-    const hit = intersects[0]!;
-    const ud = hit.object.userData as { parentId?: number; attachIndex?: number };
-    if (ud.parentId === undefined || ud.attachIndex === undefined) return;
-    const seed = Math.floor(Math.random() * 0xffffffff);
-    dispatch({
-      type: 'ATTACH_CLICKED',
-      parentId: ud.parentId,
-      attachIndex: ud.attachIndex,
-      seed,
-    });
+    session.pick(ndc, camera);
   });
 }
 
@@ -256,61 +110,14 @@ function resize(): void {
 window.addEventListener('resize', resize);
 resize();
 
-// ------------------------------------------------------------------
-// Initial fetch
-// ------------------------------------------------------------------
-(async () => {
-  try {
-    const { polyps, adminGated, room } = await fetchTree();
-    if (room) showRoomBadge(modeBadge, roomLabel(room));
-    hideAdminOnlyControls(adminGated);
-    addPiecesAndRefresh(polyps);
-    if (config.mode === 'interactive') {
-      hintEl.textContent = polyps.length
-        ? 'Click a glowing dot to attach your piece.'
-        : 'Click Clear and grow something new.';
-    }
-  } catch (e) {
-    console.error('[tree] Failed to load tree', e);
-    hintEl.textContent = e instanceof RoomError ? e.message : 'Failed to load tree. Check the server.';
-  }
-})();
-
-// ------------------------------------------------------------------
-// WebSocket: tree content updates (idempotent on polyp id)
-// ------------------------------------------------------------------
-const socket = new TreeSocket(defaultTreeWsUrl());
-socket.on((msg) => {
-  if (msg.type === 'tree_hello') {
-    // No-op; initial state was fetched via HTTP.
-  } else if (msg.type === 'tree_polyp_added') {
-    treeReef.addPiece(msg.polyp);
-    installEffectsOnNewPieces();
-    attachIndicators.refresh(treeReef.getAvailableAttachPoints());
-    // If someone built on top of our last commit, we can no longer undo it
-    // (the server enforces leaf-only deletes). Invalidate lastCommittedId.
-    if (addedPolypsInvalidateUndo(state, [msg.polyp])) {
-      dispatch({ type: 'LAST_COMMITTED_INVALIDATED' });
-    }
-  } else if (msg.type === 'tree_polyp_removed') {
-    treeReef.removePiece(msg.id);
-    attachIndicators.refresh(treeReef.getAvailableAttachPoints());
-    dispatch({ type: 'TREE_POLYP_REMOVED_EXTERNAL', id: msg.id });
-  } else if (msg.type === 'tree_reset') {
-    treeReef.clear();
-    attachIndicators.refresh([]);
-    dispatch({ type: 'TREE_RESET_EXTERNAL' });
-  }
-});
-socket.connect();
+session.start();
 
 // ------------------------------------------------------------------
 // Render loop
 // ------------------------------------------------------------------
 function loop(t: number): void {
   const tSec = t / 1000;
-  swayClock.value = tSec;
-  seaLife.update(tSec);
+  session.update(tSec);
 
   if (config.mode === 'screen') {
     const pose = computeOrbitPose(tSec);

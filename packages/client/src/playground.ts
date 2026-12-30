@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Scene, WebGLRenderer, Vector2 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { installLighting } from './scene/lighting.js';
+import { SPECIES } from '@reef/shared';
 import { LiveReef } from './scene/liveReef.js';
 import { FishSchool } from './sim/fish.js';
 import { submitPolyp, RateLimitError } from './net/api.js';
@@ -9,7 +10,7 @@ import { RoomError, roomLabel, showRoomBadge } from './net/room.js';
 import { createPedestal } from './playground/scene.js';
 import { readPlaygroundConfig } from './playground/config.js';
 import { Placement } from './placement.js';
-import { Picker } from './ui/picker.js';
+import { ShapePicker } from './ui/shapePicker.js';
 import { MyPolyps } from './ui/mine.js';
 import { wireExportButton } from './ui/exportButton.js';
 import { computePlacementFromClick } from './playground/interaction.js';
@@ -87,7 +88,7 @@ controls.enableDamping = true;
 
 const placement = new Placement(reef, camera, reef.anchor);
 const pickerRoot = document.getElementById('picker')!;
-const picker = new Picker(pickerRoot);
+const picker = new ShapePicker(pickerRoot, 'data-species', SPECIES);
 const hintEl = document.getElementById('hint')!;
 const undoBtn = document.getElementById('undoBtn') as HTMLButtonElement | null;
 const mine = undoBtn
@@ -121,20 +122,20 @@ if (config.mode === 'interactive') {
     }
     currentSeed = Math.floor(Math.random() * 0xffffffff);
     const s = picker.get();
-    placement.showGhost(s.species, currentSeed, s.colorKey, hit);
+    placement.showGhost(s.shape, currentSeed, s.colorKey, hit);
     picker.setCommittable(true);
     hintEl.textContent = 'Happy with it? Click Grow.';
   });
 
-  picker.onChange(({ species, colorKey }) => {
-    if (placement.getLast()) placement.updateGhost(species, currentSeed, colorKey);
+  picker.onChange(({ shape, colorKey }) => {
+    if (placement.getLast()) placement.updateGhost(shape, currentSeed, colorKey);
   });
 
   picker.onReroll(() => {
     if (!placement.getLast()) return;
     currentSeed = Math.floor(Math.random() * 0xffffffff);
     const s = picker.get();
-    placement.updateGhost(s.species, currentSeed, s.colorKey);
+    placement.updateGhost(s.shape, currentSeed, s.colorKey);
   });
 
   picker.onCancel(() => {
@@ -154,7 +155,7 @@ if (config.mode === 'interactive') {
     picker.setSubmitting(true);
     try {
       const saved = await submitPolyp({
-        species: s.species,
+        species: s.shape,
         seed: currentSeed,
         colorKey: s.colorKey,
         position: [r.position.x, r.position.y, r.position.z],

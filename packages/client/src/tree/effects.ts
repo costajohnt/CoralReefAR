@@ -1,22 +1,23 @@
 // packages/client/src/tree/effects.ts
-import type { TreeReef } from './reef.js';
+import type { PublicTreePolyp, TreeVariant } from '@reef/shared';
+import type { ShapePicker } from '../ui/shapePicker.js';
 import type { TreePlacement } from './placement.js';
-import type { AttachIndicators } from './indicators.js';
-import type { TreePicker } from '../ui/treePicker.js';
 import type { TreeState, TreeAction } from './state.js';
-import { fetchTree, resetTree, submitTreePolyp, deleteTreePolyp } from './api.js';
+import { resetTree, submitTreePolyp, deleteTreePolyp } from './api.js';
 
 export interface EffectsDeps {
   placement: TreePlacement;
-  treeReef: TreeReef;
-  indicators: AttachIndicators;
-  picker: TreePicker;
+  picker: ShapePicker<TreeVariant>;
   hintEl: HTMLElement;
+  verb: 'Click' | 'Tap';
+  current: () => TreeState;
   /** Called by async callbacks inside effects to drive state transitions. */
   dispatch: (action: TreeAction) => void;
-  /** Factory for adding a fetched polyp set back into the reef. Called after
-   *  a successful reset so the re-seeded root renders. */
-  addPiecesAndRefresh: (polyps: import('@reef/shared').PublicTreePolyp[]) => void;
+  // Our own changes, shown without waiting for the socket.
+  add: (polyp: PublicTreePolyp) => void;
+  remove: (id: number) => void;
+  /** Clear the tree and show what the server left. */
+  reset: (polyps: PublicTreePolyp[]) => void;
 }
 
 export interface Effects {
@@ -35,6 +36,9 @@ export interface Effects {
 export function createEffects(deps: EffectsDeps): Effects {
   return {
     apply(prev: TreeState, next: TreeState, action: TreeAction): void {
+      // However a submit ends, the buttons come back.
+      if (prev.kind === 'submitting' && next.kind !== 'submitting') deps.picker.setSubmitting(false);
+
       // Entering placing from elsewhere, or changing slot/variant/seed/color
       // within placing → re-show the ghost and refresh indicators hint.
       if (
@@ -50,13 +54,13 @@ export function createEffects(deps: EffectsDeps): Effects {
           next.attachIndex,
           next.yawRad,
         );
+        deps.dispatch({ type: ghost ? 'PLACEMENT_OK' : 'PLACEMENT_BLOCKED' });
+        deps.picker.setCommittable(ghost !== null);
+        // After a failed Grow the hint says why; leave it.
+        if (action.type === 'COMMIT_REJECTED') return;
         if (ghost) {
-          deps.dispatch({ type: 'PLACEMENT_OK' });
-          deps.picker.setCommittable(true);
-          deps.hintEl.textContent = 'Happy with it? Click Grow.';
+          deps.hintEl.textContent = `Happy with it? ${deps.verb} Grow.`;
         } else {
-          deps.dispatch({ type: 'PLACEMENT_BLOCKED' });
-          deps.picker.setCommittable(false);
           deps.hintEl.textContent = 'Adding this piece here would touch another spot. Try a different piece.';
         }
         return;
@@ -88,13 +92,19 @@ export function createEffects(deps: EffectsDeps): Effects {
       if (prev.kind === 'placing' && next.kind === 'idle' && action.type === 'CANCEL_CLICKED') {
         deps.placement.reset();
         deps.picker.setCommittable(false);
-        deps.hintEl.textContent = 'Cancelled. Click a glowing dot to try again.';
+        deps.hintEl.textContent = `Cancelled. ${deps.verb} a glowing dot to try again.`;
         return;
       }
 
       // Grow: placing → submitting. Fire the POST and wire its resolution.
       if (prev.kind === 'placing' && next.kind === 'submitting') {
         deps.picker.setSubmitting(true);
+        // A reset may end this submit and the visitor may start another; a late
+        // answer must not settle that one.
+        const stillWaiting = (): boolean => {
+          const s = deps.current();
+          return s.kind === 'submitting' && s.seed === next.seed;
+        };
         submitTreePolyp(
           {
             variant: next.picker.variant,
@@ -106,12 +116,11 @@ export function createEffects(deps: EffectsDeps): Effects {
           },
         ).then(
           (polyp) => {
-            // The socket sends it too, but may be reconnecting. Ids stop
-            // duplicates, and a piece whose parent was reset away is skipped.
-            deps.addPiecesAndRefresh([polyp]);
-            deps.dispatch({ type: 'COMMIT_RESOLVED', polypId: polyp.id });
+            deps.add(polyp);
+            if (stillWaiting()) deps.dispatch({ type: 'COMMIT_RESOLVED', polypId: polyp.id });
           },
           (err: unknown) => {
+            if (!stillWaiting()) return;
             const msg = err instanceof Error ? err.message : String(err);
             deps.hintEl.textContent = `Grow failed: ${msg}`;
             deps.dispatch({ type: 'COMMIT_REJECTED', error: msg });
@@ -122,25 +131,14 @@ export function createEffects(deps: EffectsDeps): Effects {
 
       // Commit resolved: submitting → idle via COMMIT_RESOLVED.
       // (submitting → idle can also happen via TREE_RESET_EXTERNAL; that case
-      // is handled by the external-reset branch in Task 11.)
+      // is handled by the external-reset branch below.)
       if (
         prev.kind === 'submitting' && next.kind === 'idle' &&
         action.type === 'COMMIT_RESOLVED'
       ) {
         deps.placement.reset();
-        deps.picker.setSubmitting(false);
         deps.picker.setCommittable(false);
-        deps.hintEl.textContent = 'Grown! Click another dot to plant again.';
-        return;
-      }
-
-      // Commit rejected: submitting → placing. Hint was set by the reject
-      // callback above; just unwind the submitting UI.
-      if (
-        prev.kind === 'submitting' && next.kind === 'placing' &&
-        action.type === 'COMMIT_REJECTED'
-      ) {
-        deps.picker.setSubmitting(false);
+        deps.hintEl.textContent = `Grown! ${deps.verb} another dot to plant again.`;
         return;
       }
 
@@ -149,8 +147,7 @@ export function createEffects(deps: EffectsDeps): Effects {
         deps.hintEl.textContent = 'Undoing…';
         deleteTreePolyp(next.polypId).then(
           () => {
-            deps.treeReef.removePiece(next.polypId);
-            deps.indicators.refresh(deps.treeReef.getAvailableAttachPoints());
+            deps.remove(next.polypId);
             deps.dispatch({ type: 'UNDO_RESOLVED' });
           },
           (err: unknown) => {
@@ -164,7 +161,7 @@ export function createEffects(deps: EffectsDeps): Effects {
 
       // Undo resolved: undoing → idle. Show success hint.
       if (prev.kind === 'undoing' && next.kind === 'idle' && action.type === 'UNDO_RESOLVED') {
-        deps.hintEl.textContent = 'Undone. Click a glowing dot to plant again.';
+        deps.hintEl.textContent = `Undone. ${deps.verb} a glowing dot to plant again.`;
         return;
       }
 
@@ -179,20 +176,8 @@ export function createEffects(deps: EffectsDeps): Effects {
         deps.picker.setCommittable(false);
         deps.hintEl.textContent = 'Clearing…';
         resetTree().then(
-          async () => {
-            // Clear local reef, then re-fetch authoritative state.
-            deps.treeReef.clear();
-            deps.indicators.refresh([]);
-            try {
-              const { polyps } = await fetchTree();
-              deps.addPiecesAndRefresh(polyps);
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              deps.hintEl.textContent = `Cleared, but reloading the tree failed: ${msg}. Refresh to try again.`;
-              // Not RESET_RESOLVED: its success hint would hide this one.
-              deps.dispatch({ type: 'RESET_REJECTED', error: msg });
-              return;
-            }
+          ({ polyps }) => {
+            deps.reset(polyps);
             deps.dispatch({ type: 'RESET_RESOLVED' });
           },
           (err: unknown) => {
@@ -209,7 +194,7 @@ export function createEffects(deps: EffectsDeps): Effects {
         prev.kind === 'resetting' && next.kind === 'idle' &&
         action.type === 'RESET_RESOLVED'
       ) {
-        deps.hintEl.textContent = 'Cleared. Click a glowing dot to start growing.';
+        deps.hintEl.textContent = `Cleared. ${deps.verb} a glowing dot to start growing.`;
         return;
       }
 
@@ -222,9 +207,8 @@ export function createEffects(deps: EffectsDeps): Effects {
         return;
       }
 
-      // TREE_RESET_EXTERNAL: any → idle. The socket handler in tree.ts
-      // already called treeReef.clear() and indicators.refresh(); here we
-      // just drop any pending ghost and unwind submit UI if applicable.
+      // TREE_RESET_EXTERNAL: any → idle. The session has already cleared the
+      // tree; here we just drop any pending ghost and unwind submit UI.
       //
       // Four cases depending on `prev.kind`:
       //   - placing/submitting: a remote user reset while we were interacting.
@@ -238,11 +222,10 @@ export function createEffects(deps: EffectsDeps): Effects {
           deps.hintEl.textContent = 'Tree was reset by another user.';
         } else if (prev.kind === 'submitting') {
           deps.placement.reset();
-          deps.picker.setSubmitting(false);
           deps.picker.setCommittable(false);
           deps.hintEl.textContent = 'Tree was reset by another user.';
         } else if (prev.kind === 'resetting') {
-          deps.hintEl.textContent = 'Cleared. Click a glowing dot to start growing.';
+          deps.hintEl.textContent = `Cleared. ${deps.verb} a glowing dot to start growing.`;
         }
         // prev === 'idle': no-op.
         return;
