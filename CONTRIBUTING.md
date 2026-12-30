@@ -90,15 +90,19 @@ try/catch that evicts on throw.
 ## Releasing
 
 Tagging a commit on `main` with `vX.Y.Z` triggers
-`.github/workflows/release.yml`, which builds the server image for
-linux/amd64 + linux/arm64 and publishes to
-`ghcr.io/costajohnt/coralreefar` with three tags:
+`.github/workflows/release.yml`. It runs every CI check on the tagged commit
+and looks up the version's `CHANGELOG.md` section. Only if both succeed does it
+build the server image for linux/amd64 + linux/arm64, publish it, and create
+the GitHub Release with that section as its notes. The run summary shows the
+image digest. The image goes to `ghcr.io/costajohnt/coralreefar` with three
+tags:
 
-- `vX.Y.Z`
+- `X.Y.Z` (no leading `v`)
 - `X.Y` (minor)
 - `latest`
 
 ```sh
+# after the CHANGELOG section for 0.2.0 is on main:
 git tag -a v0.2.0 -m "v0.2.0: brief release note"
 git push origin v0.2.0
 ```
@@ -120,7 +124,10 @@ don't treat a mismatch between it and the latest tag as a bug.
 
 When tagging a release, the only doc to update is `CHANGELOG.md`: move the
 `[Unreleased]` notes under a new `[X.Y.Z]` heading dated the same day as the
-tag.
+tag. Merge that before tagging: the release stops without it.
+
+To put a released version on Fly, run the `Fly deploy` workflow and enter the
+version. It never deploys `latest`.
 
 After a release, you can verify the published image end-to-end by
 running the `Docker smoke` workflow (Actions → Docker smoke → Run
