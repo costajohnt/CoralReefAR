@@ -45,6 +45,31 @@ test('perIpRateLimit isolates IPs', () => {
   assert.equal(limit('b').ok, false);
 });
 
+test('ttlCache: recomputes once the TTL has passed', () => {
+  let now = 1000;
+  let calls = 0;
+  const cached = ttlCache(() => ++calls, 500, () => now);
+  assert.equal(cached(), 1);
+  now += 499;
+  assert.equal(cached(), 1);
+  now += 1;
+  assert.equal(cached(), 2);
+});
+
+test('perIpRateLimit: tokens refill with time, up to the budget', () => {
+  let now = 0;
+  const limit = perIpRateLimit({ tokensPerInterval: 2, intervalMs: 1000, now: () => now });
+  const calls = (n: number) => Array.from({ length: n }, () => limit('a').ok);
+  assert.deepEqual(calls(3), [true, true, false]);
+  assert.equal(limit('a').retryAfterMs, 500, 'one token takes half the interval');
+  now += 499;
+  assert.equal(limit('a').ok, false);
+  now += 1;
+  assert.deepEqual(calls(2), [true, false]);
+  now += 60_000;
+  assert.deepEqual(calls(3), [true, true, false], 'a long wait does not bank extra tokens');
+});
+
 test('perIpRateLimit: every address in one IPv6 /64 shares a budget (#232)', () => {
   const limit = perIpRateLimit({ tokensPerInterval: 1, intervalMs: 10_000 });
   assert.equal(limit('2001:db8:0:1::1').ok, true);

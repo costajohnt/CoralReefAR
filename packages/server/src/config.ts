@@ -63,6 +63,11 @@ export const config = {
   wsMaxClientsPerRoom: Number(
     process.env.WS_MAX_CLIENTS_PER_ROOM ?? Math.ceil(Number(process.env.WS_MAX_CLIENTS ?? 1000) / 4),
   ),
+  // Most of those connections one client address may hold (an IPv4 address or
+  // an IPv6 /64), in any room, so one machine can't lock everyone else out.
+  // 0 = off. A venue whose visitors all share one public address needs this
+  // above its busiest moment.
+  wsMaxClientsPerIp: Number(process.env.WS_MAX_CLIENTS_PER_IP ?? 50),
   // Rooms (#113). MAX_ROOMS counts every room, archived ones and `main`
   // included. ROOM_MAX_POLYPS caps live reef polyps and, separately, live tree
   // pieces in each room except `main`, which stays uncapped. 0 = no cap.
@@ -86,10 +91,15 @@ export const config = {
       ? undefined
       : Number(process.env.TREE_ROOT_SEED),
   // Number of reverse proxies in front of the server whose X-Forwarded-For
-  // entry is trusted for req.ip (rate limits key on it). 0 = use the socket
+  // entry is trusted for req.ip (the visitor's address unless
+  // trustedClientIpHeader supplies one; rate limits key on it). 0 = use the socket
   // address and ignore the header (local dev). 1 = behind Fly's proxy or a
   // cloudflared tunnel. See proxyTrust.ts for why this is not `trustProxy: true`.
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 0),
+  // Header in which the proxy reports the visitor's address, for a proxy whose
+  // X-Forwarded-For can't be counted by hops: `fly-client-ip` on Fly. Believed
+  // only from a private peer. Empty = off. See clientAddress.ts.
+  trustedClientIpHeader: (process.env.TRUSTED_CLIENT_IP_HEADER ?? '').trim().toLowerCase(),
   corsOrigins: (process.env.CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()),
   // Absolute path to the built Vite client bundle. When set, the server
   // serves the static files and SPA index fallbacks. Leave unset in dev so
@@ -129,6 +139,7 @@ for (const [name, value] of [
   ['QUEST_RATE_LIMIT_MAX', config.questRateLimitMax],
   ['READ_RATE_LIMIT_PER_MIN', config.readRateLimitPerMin],
   ['WS_MAX_CLIENTS_PER_ROOM', config.wsMaxClientsPerRoom],
+  ['WS_MAX_CLIENTS_PER_IP', config.wsMaxClientsPerIp],
   ['ROOM_MAX_POLYPS', config.roomMaxPolyps],
   ['PRESENCE_MAX_VISITORS', config.presenceMaxVisitors],
 ] as const) {
@@ -168,6 +179,15 @@ if (!Number.isInteger(config.trustProxyHops) || config.trustProxyHops < 0) {
   throw new Error(
     `TRUST_PROXY_HOPS must be a non-negative integer (0 = no proxy), ` +
       `got ${JSON.stringify(process.env.TRUST_PROXY_HOPS)}`,
+  );
+}
+
+// A name no request can carry would silently leave every visitor on the
+// fallback address, which on Fly means one shared rate-limit bucket.
+if (!/^[a-z0-9-]*$/.test(config.trustedClientIpHeader)) {
+  throw new Error(
+    `TRUSTED_CLIENT_IP_HEADER must be a single header name such as fly-client-ip (empty = off), ` +
+      `got ${JSON.stringify(process.env.TRUSTED_CLIENT_IP_HEADER)}`,
   );
 }
 

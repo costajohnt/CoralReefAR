@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import WebSocket from 'ws';
+import { config } from './config.js';
 import { makeServer } from './index.js';
 
 async function listen(corsOrigins: string[]) {
@@ -45,6 +46,33 @@ test('ws origin: CORS_ORIGINS=* leaves sockets open to any site', async () => {
   try {
     assert.equal(await upgrade(`ws://${srv.host}/ws`, 'https://anywhere.example'), 'open');
   } finally {
+    await srv.app.close();
+  }
+});
+
+test('ws cap: one client cannot hold more than WS_MAX_CLIENTS_PER_IP sockets on a hub', async () => {
+  const saved = { ...config };
+  Object.assign(config, { wsMaxClientsPerIp: 2, trustedClientIpHeader: 'fly-client-ip' });
+  const srv = await listen(['*']);
+  const sockets: WebSocket[] = [];
+  /** 'hello' once admitted, or the close code. */
+  const connect = (path: string, ip: string) => new Promise<string | number>((resolve) => {
+    const ws = new WebSocket(`ws://${srv.host}${path}`, { headers: { 'fly-client-ip': ip } });
+    sockets.push(ws);
+    ws.on('message', () => resolve('hello'));
+    ws.on('close', (code) => resolve(code));
+  });
+  try {
+    // Two addresses in one IPv6 /64 are one client.
+    for (const path of ['/ws', '/ws/tree']) {
+      assert.equal(await connect(path, '2001:db8::1'), 'hello');
+      assert.equal(await connect(path, '2001:db8::2'), 'hello');
+      assert.equal(await connect(path, '2001:db8::3'), 1013, path);
+      assert.equal(await connect(path, '2001:db8:0:1::1'), 'hello', 'another client still gets in');
+    }
+  } finally {
+    Object.assign(config, saved);
+    for (const ws of sockets) ws.terminate();
     await srv.app.close();
   }
 });

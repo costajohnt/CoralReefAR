@@ -35,7 +35,8 @@ primary_region = "iad"
   QUEST_RATE_LIMIT_MAX = "0"         # code default is 0 too; explicit so nobody re-enables it by accident
   READ_RATE_LIMIT_PER_MIN = "300"    # reads per IP per minute on GET /api/*; a whole venue shares one IP
   READ_CACHE_TTL_MS = "1000"         # coalesce read scans within 1s
-  TRUST_PROXY_HOPS = "1"             # req.ip = the address Fly's proxy appended to X-Forwarded-For
+  TRUSTED_CLIENT_IP_HEADER = "fly-client-ip"  # the visitor's address; every per-IP limit keys on it
+  TRUST_PROXY_HOPS = "1"             # fallback only: Fly ends X-Forwarded-For with the app's own address
   # WS_MAX_CLIENTS (default 1000/hub), SIM_RETENTION_MS (30d), and
   # SNAPSHOT_RETENTION_COUNT (90) already default to safe production values.
 

@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
@@ -6,6 +6,7 @@ import { MAIN_ROOM_SLUG, WS_ROOM_NOT_FOUND } from '@reef/shared';
 import { resolve as resolvePath } from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { clientIp, clientKey } from './clientAddress.js';
 import { config } from './config.js';
 import { ReefDb } from './db.js';
 import { Storage } from './storage.js';
@@ -17,7 +18,7 @@ import { registerStatsRoutes } from './routes/stats.js';
 import { registerMetricsRoutes } from './routes/metrics.js';
 import { SimWorker, SnapshotWorker } from './sim.js';
 import { installReadRateLimit, installSecurityHeaders } from './security.js';
-import { resolveCorsOrigin } from './cors.js';
+import { resolveCorsOrigin, wsOriginAllowed } from './cors.js';
 import { makeTrustProxy } from './proxyTrust.js';
 import { TreeDb } from './tree/db.js';
 import { registerTreeRoutes } from './tree/routes.js';
@@ -63,9 +64,9 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
 
   const storage = new Storage(dbPath);
   const db = new ReefDb(storage);
-  const hub = new Hub(config.wsMaxClients, config.wsMaxClientsPerRoom);
+  const hub = new Hub(config.wsMaxClients, config.wsMaxClientsPerRoom, config.wsMaxClientsPerIp);
   const treeDb = new TreeDb(storage);
-  const treeHub = new Hub(config.wsMaxClients, config.wsMaxClientsPerRoom);
+  const treeHub = new Hub(config.wsMaxClients, config.wsMaxClientsPerRoom, config.wsMaxClientsPerIp);
   const presence = (opts.presence ?? config.presenceEnabled)
     ? new Presence({ maxVisitors: config.presenceMaxVisitors })
     : null;
@@ -138,13 +139,20 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
     return room;
   };
 
+  // Runs before the upgrade, so a refused site gets a plain 403 and no socket.
+  const checkWsOrigin = async (req: FastifyRequest, reply: FastifyReply): Promise<unknown> => {
+    if (wsOriginAllowed(corsOrigin, req.headers.origin, req.headers.host)) return;
+    return reply.status(403).send({ error: 'origin_not_allowed' });
+  };
+
   // @fastify/websocket v10 hands the handler the ws.WebSocket directly — v7/v8
   // wrapped it in `{ socket }` but that indirection is gone.
-  app.get('/ws', { websocket: true }, (sock, req) => {
+  app.get('/ws', { websocket: true, onRequest: checkWsOrigin }, (sock, req) => {
     const room = wsRoom(req, sock);
     if (!room) return;
     const ws = sock as unknown as {
       readyState: number;
+      bufferedAmount: number;
       send: (data: string) => void;
       on: (event: 'close' | 'pong', cb: () => void) => void;
       ping?(): void;
@@ -152,7 +160,7 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
       close?(code?: number, reason?: string): void;
     };
     // add() closes the socket and returns false when the hub is at capacity.
-    if (!hub.add(ws, room.id)) return;
+    if (!hub.add(ws, room.id, clientKey(clientIp(req)))) return;
     // Inbound frames are ignored entirely unless presence is on.
     if (presence) {
       sock.on('message', (data: Buffer) => presence.handleFrame(ws, data, room.id));
@@ -167,17 +175,18 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
     }));
   });
 
-  app.get('/ws/tree', { websocket: true }, (sock, req) => {
+  app.get('/ws/tree', { websocket: true, onRequest: checkWsOrigin }, (sock, req) => {
     const room = wsRoom(req, sock);
     if (!room) return;
     const ws = sock as unknown as {
       readyState: number;
+      bufferedAmount: number;
       send: (data: string) => void;
       on: (event: 'close' | 'pong', cb: () => void) => void;
       ping?(): void;
       terminate?(): void;
     };
-    if (!treeHub.add(ws, room.id)) return;
+    if (!treeHub.add(ws, room.id, clientKey(clientIp(req)))) return;
     ws.send(JSON.stringify({
       type: 'tree_hello',
       polypCount: treeDb.forRoom(room.id).countLive(),

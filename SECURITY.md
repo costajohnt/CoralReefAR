@@ -30,8 +30,12 @@ Relevant threats for this project:
   configured window. Read-side limiting is likewise opt-in via
   `READ_RATE_LIMIT_PER_MIN`.
 - **Resource exhaustion**: WebSocket frames have a 64 KB payload cap;
-  the server soft-hearbeats and evicts silent clients.
-- **Cross-site leaks**: CORS pins the origin via `CORS_ORIGINS`; no
+  the server soft-hearbeats and evicts silent clients. Connections are
+  capped in total and per client address, and a client that stops reading
+  is disconnected instead of queueing data in memory. Per-address limits
+  count an IPv6 /64 as one client.
+- **Cross-site leaks**: CORS pins the origin via `CORS_ORIGINS`, and
+  WebSocket upgrades from other sites are refused by the same list; no
   secrets are ever rendered into HTML responses.
 
 Out of scope:

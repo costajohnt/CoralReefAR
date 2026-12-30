@@ -4,6 +4,7 @@ import type { Hub } from '../hub.js';
 import type { TreeDb } from './db.js';
 import { seedRootIfEmpty } from './seed.js';
 import { enforceAdminIfConfigured } from '../auth.js';
+import { clientIp } from '../clientAddress.js';
 import { deviceHash } from '../deviceHash.js';
 import { MAIN_ROOM_ID, roomField, roomScoped } from '../rooms.js';
 import { writeIpBackstop } from '../security.js';
@@ -62,8 +63,8 @@ export function registerTreeRoutes(app: FastifyInstance, allRooms: TreeDb, hub: 
       // write limit here is the per-IP backstop (RATE_LIMIT_IP_MAX); the UA|IP
       // device hash is still stored for stats.
       const ua = req.headers['user-agent'] ?? 'unknown';
-      const ip = req.ip || 'unknown';
-      const dh = deviceHash(String(ua), String(ip), config.rateLimitWindowMs);
+      const ip = clientIp(req);
+      const dh = deviceHash(String(ua), ip, config.rateLimitWindowMs);
       const backstop = ipBackstop?.(ip);
       if (backstop && !backstop.ok) {
         counters.inc('rate_limited');

@@ -14,6 +14,24 @@ export function resolveCorsOrigin(origins: string[]): boolean | string[] {
   return cleaned;
 }
 
+/**
+ * Whether a WebSocket upgrade may proceed. Browsers apply CORS to fetch() but
+ * not to WebSockets, so without this any site could open sockets from its
+ * visitors' browsers. `allowed` is resolveCorsOrigin()'s result: `true` (CORS
+ * wide open) lets every origin in. A request without an Origin header isn't
+ * from a browser page. Same-origin compares only the host and port, because a
+ * TLS proxy in front makes the server's own scheme unreliable.
+ */
+export function wsOriginAllowed(
+  allowed: boolean | string[],
+  origin: string | undefined,
+  host: string | undefined,
+): boolean {
+  if (origin === undefined || allowed === true) return true;
+  if (Array.isArray(allowed) && allowed.includes(origin)) return true;
+  return URL.canParse(origin) && new URL(origin).host === host?.toLowerCase();
+}
+
 /** True when the configured origins are wide-open (`*`) or effectively empty. */
 export function corsIsWideOpenOrEmpty(origins: string[]): boolean {
   const cleaned = cleanOrigins(origins);

@@ -14,7 +14,7 @@ privateRanges.addAddress('::1', 'ipv6');
 privateRanges.addSubnet('fc00::', 7, 'ipv6');
 privateRanges.addSubnet('fe80::', 10, 'ipv6');
 
-function isPrivateAddress(addr: string): boolean {
+export function isPrivateAddress(addr: string): boolean {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(addr);
   const plain = mapped ? mapped[1]! : addr;
   const family = isIP(plain);
@@ -35,6 +35,9 @@ function isPrivateAddress(addr: string): boolean {
  * and only while each one is a private or loopback address. Proxies append the
  * address they saw to the end of the header, so `req.ip` is the address the
  * outermost trusted proxy recorded, and anything the client prepended is ignored.
+ *
+ * This only works when the proxy's own entry is the last one. Where it isn't
+ * (Fly), set TRUSTED_CLIENT_IP_HEADER; see clientAddress.ts.
  */
 export function makeTrustProxy(hops: number): false | ((addr: string, i: number) => boolean) {
   if (hops <= 0) return false;

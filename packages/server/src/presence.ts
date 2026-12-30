@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { PRESENCE_INTERVAL_MS, PresenceClientMessageSchema, type PresenceVisitor } from '@reef/shared';
+import { MAX_BUFFERED_BYTES, terminateSocket } from './hub.js';
 import { MAIN_ROOM_ID } from './rooms.js';
 
 // Quest co-presence (#114): ephemeral head poses relayed between headsets.
@@ -12,10 +13,19 @@ const MAX_FRAME_BYTES = 256;
 /** Frames per second (any size or validity) before the socket is closed. 4x the legit rate. */
 const FLOOD_MAX_PER_SEC = (1000 / PRESENCE_INTERVAL_MS) * 4;
 
+/**
+ * Bytes already queued for a client above which it gets no presence this tick.
+ * Skipping is safe here: the next frame replaces the one it missed. At the
+ * default PRESENCE_MAX_VISITORS this is roughly a second or two of frames.
+ */
+const SKIP_BUFFERED_BYTES = 16 * 1024;
+
 export type PresenceSocket = {
   readyState: number;
+  bufferedAmount?: number;
   send(data: string): void;
   close?(code?: number, reason?: string): void;
+  terminate?(): void;
 };
 
 interface Entry {
@@ -90,6 +100,12 @@ export class Presence {
     this.entries.delete(ws);
   }
 
+  /** Close a broken socket before forgetting it, or its file descriptor leaks. */
+  private evict(ws: PresenceSocket): void {
+    terminateSocket(ws);
+    this.remove(ws);
+  }
+
   size(): number {
     return this.entries.size;
   }
@@ -114,6 +130,12 @@ export class Presence {
     }
     for (const [ws, e] of this.entries) {
       if (ws.readyState !== WS_OPEN) continue;
+      const queued = ws.bufferedAmount ?? 0;
+      if (queued > MAX_BUFFERED_BYTES) {
+        this.evict(ws);
+        continue;
+      }
+      if (queued > SKIP_BUFFERED_BYTES) continue;
       const visitors: PresenceVisitor[] = [];
       for (const f of byRoom.get(e.roomId) ?? []) {
         if (f.ws !== ws && visitors.length < this.opts.maxVisitors) visitors.push(f.visitor);
@@ -122,7 +144,7 @@ export class Presence {
       try {
         ws.send(JSON.stringify({ type: 'presence', visitors }));
       } catch {
-        this.entries.delete(ws);
+        this.evict(ws);
       }
     }
   }

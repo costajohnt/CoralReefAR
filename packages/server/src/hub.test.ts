@@ -8,7 +8,7 @@ interface FakeWebSocket {
   on(event: 'close' | 'pong', cb: () => void): void;
   ping(): void;
   terminate(): void;
-  close(): void;
+  close(code?: number): void;
   sent: string[];
   pings: number;
   terminated: boolean;
@@ -77,6 +77,26 @@ test('hub: a freed slot can be reused after a client disconnects', () => {
   assert.equal(hub.size(), 0);
   assert.equal(hub.add(b), true);
   assert.equal(hub.size(), 1);
+});
+
+test('hub: caps sockets per client across rooms, and a disconnect frees the slot (#233)', () => {
+  const hub = new Hub(0, 0, 2);
+  const first = fakeSocket();
+  assert.equal(hub.add(first, 1, 'a'), true);
+  assert.equal(hub.add(fakeSocket(), 2, 'a'), true);
+  const third = fakeSocket();
+  let code: number | undefined;
+  third.close = (c?: number) => { code = c; };
+  assert.equal(hub.add(third, 3, 'a'), false);
+  assert.equal(code, 1013);
+  assert.equal(hub.add(fakeSocket(), 1, 'b'), true, 'other clients are unaffected');
+  first.close();
+  assert.equal(hub.add(fakeSocket(), 1, 'a'), true);
+});
+
+test('hub: a per-client cap of 0 is off', () => {
+  const hub = new Hub(0, 0, 0);
+  for (let i = 0; i < 60; i++) assert.equal(hub.add(fakeSocket(), 1, 'a'), true);
 });
 
 test('hub: default (no cap) admits many clients', () => {
