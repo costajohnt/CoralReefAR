@@ -1,10 +1,10 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-// EightWallProvider.isAvailable() probes globals; stub the import so the
+// EightWallProvider.isSupported() probes globals; stub the import so the
 // `auto` branch selection is deterministic in tests.
 vi.mock('./eightwall.js', () => ({
   EightWallProvider: class {
-    static isAvailable = vi.fn(() => false);
+    static isSupported = vi.fn(() => false);
     readonly name = 'eightwall' as const;
     async init(): Promise<void> {}
     onAnchorFound(): void {}
@@ -44,18 +44,18 @@ describe('readTrackerFromUrl', () => {
 
 describe('selectProvider', () => {
   beforeEach(() => {
-    (EightWallProvider.isAvailable as unknown as ReturnType<typeof vi.fn>).mockReset();
+    (EightWallProvider.isSupported as unknown as ReturnType<typeof vi.fn>).mockReset();
   });
 
   test('honors explicit noop regardless of 8th Wall availability', () => {
-    (EightWallProvider.isAvailable as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
+    (EightWallProvider.isSupported as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
     const p = selectProvider('noop');
     // NoopProvider is the real class (not mocked), so its name is a real assertion.
     expect(p.name).toBe('noop');
   });
 
   test('honors explicit eightwall even when 8th Wall is not available', () => {
-    (EightWallProvider.isAvailable as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    (EightWallProvider.isSupported as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
     // Assert on class identity, not the mock's fabricated `name`: this proves
     // selectProvider constructed an EightWallProvider, not just that something
     // labelled 'eightwall' came back.
@@ -63,12 +63,12 @@ describe('selectProvider', () => {
   });
 
   test('auto prefers EightWall when available', () => {
-    (EightWallProvider.isAvailable as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
+    (EightWallProvider.isSupported as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
     expect(selectProvider('auto')).toBeInstanceOf(EightWallProvider);
   });
 
   test('auto falls back to noop when EightWall is unavailable', () => {
-    (EightWallProvider.isAvailable as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    (EightWallProvider.isSupported as unknown as ReturnType<typeof vi.fn>).mockReturnValue(false);
     const p = selectProvider('auto');
     expect(p).not.toBeInstanceOf(EightWallProvider);
     expect(p.name).toBe('noop');
@@ -95,7 +95,7 @@ describe('WebXR hit-test flag (#116)', () => {
 
   test('flag on but unsupported falls back to the marker path', async () => {
     expect(await startWebXRIfRequested('webxr', {}, null)).toBeNull();
-    (EightWallProvider.isAvailable as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
+    (EightWallProvider.isSupported as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
     expect(selectProvider('webxr')).toBeInstanceOf(EightWallProvider);
   });
 });
