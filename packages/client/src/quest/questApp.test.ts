@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Group, Object3D, Vector3 } from 'three';
+import { ComposeController } from './composeController.js';
 import { QuestApp, type QuestAppState } from './questApp.js';
 
 // Reach the private fields the #98 input-path tests need to drive
 // handlePinchStart without a live XR session.
 interface PinchTestable {
-  reef: unknown;
-  compose: unknown;
+  placed: unknown;
+  composer: ComposeController;
   palette: { object3d: { children: Object3D[] } };
   handlePinchStart(thumb: Vector3, index: Vector3, wristYaw: number): void;
 }
@@ -61,27 +62,6 @@ describe('QuestApp state machine', () => {
     expect(app.state).toBe('error' satisfies QuestAppState);
   });
 
-  it('anchorPlaced moves placement -> loading', () => {
-    const app = new QuestApp(mockUi());
-    app._setStateForTest('placement');
-    app.anchorPlaced();
-    expect(app.state).toBe('loading' satisfies QuestAppState);
-  });
-
-  it('anchorPlaced is a no-op outside placement', () => {
-    const app = new QuestApp(mockUi());
-    app._setStateForTest('interactive');
-    app.anchorPlaced();
-    expect(app.state).toBe('interactive' satisfies QuestAppState);
-  });
-
-  it('reefReady moves loading -> interactive', () => {
-    const app = new QuestApp(mockUi());
-    app._setStateForTest('loading');
-    app.reefReady();
-    expect(app.state).toBe('interactive' satisfies QuestAppState);
-  });
-
   it('trackingLost / trackingRestored toggle correctly from interactive', () => {
     const app = new QuestApp(mockUi());
     app._setStateForTest('interactive');
@@ -124,7 +104,7 @@ describe('QuestApp state machine', () => {
     const app = new QuestApp(mockUi());
     const internal = app as unknown as PinchTestable;
     // tracking-lost holds the reef at its last good pose, so reef is non-null.
-    internal.reef = {};
+    internal.placed = { dispose() {} };
     app._setStateForTest('tracking-lost');
 
     // Aim the index fingertip exactly at the Move-reef button.
@@ -138,14 +118,14 @@ describe('QuestApp state machine', () => {
   it('a free-space pinch in tracking-lost does not start a compose', () => {
     const app = new QuestApp(mockUi());
     const internal = app as unknown as PinchTestable;
-    internal.reef = {};
+    internal.placed = { dispose() {} };
     app._setStateForTest('tracking-lost');
 
     // Far from every palette button — no poke, and placement is blocked.
     const far = new Vector3(100, 100, 100);
     internal.handlePinchStart(far.clone(), far, 0);
 
-    expect(internal.compose).toBeNull();
+    expect(internal.composer.active).toBe(false);
     expect(app.state).toBe('tracking-lost' satisfies QuestAppState);
   });
 
@@ -155,12 +135,13 @@ describe('QuestApp state machine', () => {
     app._setStateForTest('interactive');
     // Stage a compose mid-pinch (the right hand can still be tracked when only
     // the anchor is lost, so without the discard a pinch-end would commit it).
-    internal.compose = { preview: new Group(), yaw: 0, initialYaw: 0 };
+    internal.composer.begin({ object3d: new Group(), live: { addPolyp() {} } }, new Vector3(), 0);
+    expect(internal.composer.active).toBe(true);
 
     app.trackingLost();
 
     expect(app.state).toBe('tracking-lost' satisfies QuestAppState);
-    expect(internal.compose).toBeNull();
+    expect(internal.composer.active).toBe(false);
   });
 
   it('start() is idempotent — repeat calls do not re-enter xr-starting', async () => {
@@ -189,9 +170,6 @@ describe('QuestApp state machine', () => {
     await app.start();
     expect(ui.status.textContent).toMatch(/Pinch/);
     app._setStateForTest('interactive');
-    app.reefReady();
-    // reefReady() clears the status div but only from `loading`; here we forced
-    // interactive directly, so the message is unchanged. Verify via moveReef.
     app.moveReef();
     expect(ui.status.textContent).toMatch(/Pinch a new spot/);
   });

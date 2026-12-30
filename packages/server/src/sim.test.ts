@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SIM_MAX_PER_KIND } from '@reef/shared';
 import { ReefDb } from './db.js';
 import { Hub } from './hub.js';
 import { SimWorker, SnapshotWorker } from './sim.js';
@@ -74,17 +75,47 @@ test('sim: with rng above every threshold, no decorations grow', () => {
   assert.equal(total, 0);
 });
 
-test('sim: sim_update deltas persist via transaction', () => {
+test('sim: what a tick reports is what it stored, and what it sends', () => {
   const db = freshDb();
-  for (let i = 0; i < 50; i++) db.insertPolyp(polypAgedDays(100));
-  const sim = new SimWorker(db, new Hub(), 3600_000);
-  for (let i = 0; i < 5; i++) sim.tick();
-  const stored = db.listSim();
-  // Must be consistent: every delta reported by tick is in the DB.
-  assert.ok(stored.length > 0);
-  for (const d of stored) {
-    assert.ok(['barnacle', 'algae', 'weather'].includes(d.kind));
-  }
+  for (let i = 0; i < 3; i++) db.insertPolyp(polypAgedDays(100));
+  const sent: string[] = [];
+  const hub = new Hub();
+  hub.add({ readyState: 1, send: (d) => { sent.push(d); }, on: () => {} });
+  const rolls = [0, 0.4, 0.6]; // grows, then params that differ from each other
+  let n = 0;
+  const updates = new SimWorker(db, hub, 3600_000, 0, () => rolls[n++ % 3]! / 1000).tick();
+  assert.equal(updates.length, 9);
+  assert.deepEqual(db.listSim(), updates);
+  assert.deepEqual(JSON.parse(sent[0]!).updates, updates);
+});
+
+test('sim: a coral stops gaining decorations at the cap (#226)', () => {
+  const db = freshDb();
+  db.insertPolyp(polypAgedDays(120));
+  const sim = new SimWorker(db, new Hub(), 3600_000, 0, () => 0);
+  for (let i = 0; i < 20; i++) sim.tick();
+  const counts = { barnacle: 0, algae: 0, weather: 0 };
+  for (const d of db.listSim()) counts[d.kind] += 1;
+  assert.deepEqual(counts, SIM_MAX_PER_KIND);
+});
+
+test('sim: a tick trims what grew before the cap to the newest, per coral and room', () => {
+  const db = freshDb();
+  const [a, b] = [db.insertPolyp(polypAgedDays(0)), db.insertPolyp(polypAgedDays(0))];
+  for (let i = 1; i <= 20; i++) db.insertSim({ polypId: a.id, kind: 'algae', params: {}, createdAt: i });
+  db.insertSim({ polypId: b.id, kind: 'algae', params: {}, createdAt: 1 });
+  new SimWorker(db, new Hub(), 3600_000).tick();
+  const left = db.listSim();
+  assert.deepEqual(left.filter((d) => d.polypId === a.id).map((d) => d.createdAt), [18, 19, 20]);
+  assert.equal(left.filter((d) => d.polypId === b.id).length, 1);
+});
+
+test('sim: open screens are told which decorations have expired', () => {
+  const sent: string[] = [];
+  const hub = new Hub();
+  hub.add({ readyState: 1, send: (d) => { sent.push(d); }, on: () => {} });
+  new SimWorker(freshDb(), hub, 3600_000, 1000, () => 1, () => 50_000).tick();
+  assert.equal(JSON.parse(sent[0]!).simSince, 49_000);
 });
 
 const DAY = 86_400_000;

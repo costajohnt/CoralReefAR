@@ -2,10 +2,11 @@ import type { PublicPolyp, SimDelta } from './types.js';
 import type { EcosystemState } from './ecosystem.js';
 
 export type ServerMessage =
-  | { type: 'hello'; polypCount: number; serverTime: number; room?: string; presence?: true }
+  | { type: 'hello'; polypCount: number; serverTime: number; room?: string; presence?: true; version?: string }
   | { type: 'polyp_added'; polyp: PublicPolyp }
   | { type: 'polyp_removed'; id: number }
-  | { type: 'sim_update'; updates: SimDelta[]; ecosystem?: EcosystemState }
+  /** `simSince`: decorations created before this have expired. */
+  | { type: 'sim_update'; updates: SimDelta[]; ecosystem?: EcosystemState; simSince?: number }
   | { type: 'presence'; visitors: PresenceVisitor[] };
 
 /**

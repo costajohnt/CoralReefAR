@@ -77,6 +77,8 @@ export class ReefDb {
     listSimSince: Database.Statement;
     pruneSim: Database.Statement;
     insertSim: Database.Statement;
+    countSim: Database.Statement;
+    capSim: Database.Statement;
     insertSnapshot: Database.Statement;
     listSnapshots: Database.Statement;
     lastSnapshotAt: Database.Statement;
@@ -169,6 +171,17 @@ export class ReefDb {
         'SELECT * FROM sim_state WHERE room_id = ? AND created_at >= ? ORDER BY created_at ASC',
       ),
       pruneSim: this.db.prepare('DELETE FROM sim_state WHERE created_at < ?'),
+      countSim: this.db.prepare(
+        'SELECT polyp_id AS polypId, kind, COUNT(*) AS n FROM sim_state WHERE room_id = ? GROUP BY polyp_id, kind',
+      ),
+      capSim: this.db.prepare(
+        `DELETE FROM sim_state WHERE rowid IN (
+           SELECT rowid FROM (
+             SELECT rowid, ROW_NUMBER() OVER (PARTITION BY polyp_id ORDER BY created_at DESC, rowid DESC) AS n
+             FROM sim_state WHERE kind = ?
+           ) WHERE n > ?
+         )`,
+      ),
       insertSim: this.db.prepare(
         'INSERT INTO sim_state (polyp_id, kind, params, created_at, room_id) VALUES (?, ?, ?, ?, ?)',
       ),
@@ -356,6 +369,20 @@ export class ReefDb {
   /** Delete sim deltas older than `cutoffMs`, in every room. Returns the number removed. */
   pruneSimBefore(cutoffMs: number): number {
     return this.stmt.pruneSim.run(cutoffMs).changes;
+  }
+
+  /**
+   * Delete all but the newest `max` sim deltas of a kind on each coral, in every
+   * room. Returns the number removed.
+   */
+  capSim(kind: SimKind, max: number): number {
+    return this.stmt.capSim.run(kind, max).changes;
+  }
+
+  /** How many sim deltas each coral has, keyed `polypId:kind`. */
+  countSim(): Map<string, number> {
+    const rows = this.stmt.countSim.all(this.roomId) as Array<{ polypId: number; kind: string; n: number }>;
+    return new Map(rows.map((r) => [`${r.polypId}:${r.kind}`, r.n]));
   }
 
   insertSim(delta: SimDelta): void {

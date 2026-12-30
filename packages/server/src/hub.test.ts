@@ -236,3 +236,12 @@ test('hub: a ping that throws terminates the socket and evicts the client', () =
   assert.equal(flaky.terminated, true, 'terminate called on ping-throw');
   assert.equal(hub.size(), 1, 'flaky client removed from hub');
 });
+
+test('hub: the version changes with each broadcast to that room, and differs after a restart', () => {
+  const hub = new Hub();
+  const [one, two] = [hub.version(1), hub.version(2)];
+  hub.broadcast({ type: 'tree_reset' }, 1);
+  assert.notEqual(hub.version(1), one);
+  assert.equal(hub.version(2), two);
+  assert.notEqual(new Hub().version(1), one);
+});

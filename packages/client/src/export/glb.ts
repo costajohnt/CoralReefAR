@@ -18,12 +18,13 @@
  *    translucency, the shader sway, and the "mine" highlight ring.
  */
 import {
-  BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshStandardMaterial,
-  SphereGeometry, type Object3D,
+  BufferAttribute, BufferGeometry, Color, Group, Matrix4, Mesh, MeshStandardMaterial,
+  SphereGeometry, type InstancedMesh, type Object3D,
 } from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { generatePolyp, type MeshData } from '@reef/generator';
 import type { PublicPolyp, Species } from '@reef/shared';
+import { BARNACLE_RADIUS, BARNACLES_NAME } from '../scene/simDecor.js';
 
 type Vec3 = [number, number, number];
 
@@ -42,7 +43,7 @@ export interface PolypExportDesc {
   barnacles: Array<{ position: Vec3; radius: number }>;
 }
 
-// Must match scene/simDecor.ts addBarnacle().
+// Must match scene/simDecor.ts growBarnacles().
 const BARNACLE_COLOR = 0xefeadd;
 // Must match scene/meshAdapter.ts polypMesh().
 const POLYP_ROUGHNESS = 0.7;
@@ -58,11 +59,14 @@ export function describeReef(nodes: Iterable<Object3D>): PolypExportDesc[] {
     const tint: Vec3 = mat?.color ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
     const barnacles: PolypExportDesc['barnacles'] = [];
     for (const child of node.children) {
-      if (!child.userData.sim) continue;
-      const g = (child as Mesh).geometry as SphereGeometry | undefined;
-      const radius = g?.parameters?.radius;
-      if (typeof radius !== 'number') continue;
-      barnacles.push({ position: [child.position.x, child.position.y, child.position.z], radius });
+      if (child.name !== BARNACLES_NAME) continue;
+      const instances = child as InstancedMesh;
+      const m = new Matrix4();
+      for (let i = 0; i < instances.count; i++) {
+        instances.getMatrixAt(i, m);
+        const e = m.elements;
+        barnacles.push({ position: [e[12]!, e[13]!, e[14]!], radius: BARNACLE_RADIUS * m.getMaxScaleOnAxis() });
+      }
     }
     out.push({
       id: p.id,

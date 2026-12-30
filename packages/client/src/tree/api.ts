@@ -1,5 +1,4 @@
 import {
-  WS_ROOM_NOT_FOUND,
   dispatchTreeMessage,
   type PublicTreePolyp,
   type RoomInfo,
@@ -7,11 +6,14 @@ import {
   type TreeServerMessage,
 } from '@reef/shared';
 import { throwIfRoomError } from '../net/room.js';
+import { ReconnectingSocket } from '../net/socket.js';
 import { apiUrl, wsUrl } from '../net/urls.js';
 
 export interface TreeFetchResult {
   polyps: PublicTreePolyp[];
   serverTime: number;
+  /** See ReefState.version. */
+  version?: string;
   /** True when reset/delete need the admin token (older servers omit it). */
   adminGated?: boolean;
   /** Set for every room except `main`. */
@@ -19,7 +21,8 @@ export interface TreeFetchResult {
 }
 
 export async function fetchTree(): Promise<TreeFetchResult> {
-  const r = await fetch(apiUrl('/tree'));
+  // Live changes wait for this, so a stalled request must end and be retried.
+  const r = await fetch(apiUrl('/tree'), { signal: AbortSignal.timeout(30_000) });
   await throwIfRoomError(r);
   if (!r.ok) throw new Error(`fetchTree ${r.status}`);
   return r.json() as Promise<TreeFetchResult>;
@@ -67,52 +70,18 @@ export async function deleteTreePolyp(id: number): Promise<void> {
   }
 }
 
-/**
- * Reconnecting WebSocket with exponential backoff. Capped at 30s between
- * tries. Fires every server message to each registered handler.
- */
-export class TreeSocket {
-  private ws?: WebSocket;
-  private listeners: Array<(msg: TreeServerMessage) => void> = [];
-  private retries = 0;
-  private closed = false;
-
-  constructor(readonly url: string) {}
-
-  on(cb: (msg: TreeServerMessage) => void): void {
-    this.listeners.push(cb);
-  }
-
-  connect(): void {
-    if (this.closed) return;
-    this.ws = new WebSocket(this.url);
-    this.ws.addEventListener('open', () => { this.retries = 0; });
-    this.ws.addEventListener('message', (ev) => {
-      dispatchTreeMessage(ev.data as string, this.listeners, {
+/** The tree's live feed (`/ws/tree`). */
+export class TreeSocket extends ReconnectingSocket<TreeServerMessage> {
+  constructor(url: string) {
+    super(url, 'tree_hello', (raw, handlers) => {
+      dispatchTreeMessage(raw, handlers, {
         onParseError: (err) => console.warn('ws/tree: malformed frame', err),
-        onInvalidMessage: (err, raw) =>
-          console.error('ws/tree: rejected frame (protocol skew?)', raw, err),
+        onInvalidMessage: (err, bad) =>
+          console.error('ws/tree: rejected frame (protocol skew?)', bad, err),
         onHandlerError: (err, msg) =>
           console.error('ws/tree: handler threw on', msg.type, err),
       });
     });
-    this.ws.addEventListener('close', (ev) => {
-      // The room doesn't exist, so retrying can't succeed.
-      if (ev.code === WS_ROOM_NOT_FOUND) this.closed = true;
-      this.scheduleReconnect();
-    });
-    this.ws.addEventListener('error', () => this.ws?.close());
-  }
-
-  private scheduleReconnect(): void {
-    if (this.closed) return;
-    const delay = Math.min(30_000, 1000 * Math.pow(1.8, this.retries++));
-    setTimeout(() => this.connect(), delay);
-  }
-
-  close(): void {
-    this.closed = true;
-    this.ws?.close();
   }
 }
 

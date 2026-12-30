@@ -1,14 +1,9 @@
-import { PerspectiveCamera, Scene, WebGLRenderer, Vector2, type Mesh } from 'three';
+import { PerspectiveCamera, Scene, WebGLRenderer, Vector2 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { PublicPolyp } from '@reef/shared';
 import { installLighting } from './scene/lighting.js';
-import { installSway } from './scene/currentSway.js';
-import { installPulse } from './scene/pulse.js';
-import { Reef } from './scene/reef.js';
+import { LiveReef } from './scene/liveReef.js';
 import { FishSchool } from './sim/fish.js';
-import { EcosystemView } from './sim/ecosystemView.js';
-import { fetchReef, submitPolyp, RateLimitError } from './net/api.js';
-import { ReefSocket, defaultWsUrl } from './net/ws.js';
+import { submitPolyp, RateLimitError } from './net/api.js';
 import { apiUrl } from './net/urls.js';
 import { RoomError, roomLabel, showRoomBadge } from './net/room.js';
 import { createPedestal } from './playground/scene.js';
@@ -23,9 +18,6 @@ import { presenceFlagEnabled } from './quest/presence/presenceBuffer.js';
 import { VisitorFish, toTabletop } from './quest/presence/visitorFish.js';
 import { ArrivalHighlights, GalleryOverlay, type GalleryStats } from './playground/gallery.js';
 
-const SWAY_INSTALLED = Symbol('sway-installed');
-const PULSE_INSTALLED = Symbol('pulse-installed');
-
 const config = readPlaygroundConfig();
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const modeBadge = document.getElementById('mode-badge')!;
@@ -39,16 +31,43 @@ const scene = new Scene();
 installLighting(scene);
 scene.add(createPedestal());
 
-const reef = new Reef();
-scene.add(reef.anchor);
-
+const LOAD_FAILED = 'Could not load the reef. Check your connection. Trying again…';
 const fish = new FishSchool();
+const live = new LiveReef({
+  fish,
+  healthEl: document.getElementById('reefHealth'),
+  onLoaded: (state, first) => {
+    if (!first) {
+      // The counter may have counted these changes already.
+      void gallery?.refreshNow();
+      return;
+    }
+    if (hintEl.textContent === LOAD_FAILED) hintEl.textContent = 'Click the pedestal to place your polyp.';
+    if (state.room) showRoomBadge(modeBadge, roomLabel(state.room));
+    // Screen mode is a museum display: no per-visitor highlight.
+    if (config.mode === 'interactive') void mine?.load();
+  },
+  onLoadFailed: (e) => {
+    console.error('Failed to load reef', e);
+    if (e instanceof RoomError) showRoomBadge(modeBadge, e.message);
+    hintEl.textContent = e instanceof RoomError
+      ? e.message
+      : LOAD_FAILED;
+  },
+  onAdded: (polyp, node, arrived) => {
+    if (!arrived) return;
+    highlights?.add(polyp.id, node, performance.now() / 1000);
+    gallery?.polypAdded(polyp);
+  },
+  onRemoved: (id) => {
+    highlights?.forget(id);
+    gallery?.polypRemoved(id);
+    mine?.removed(id);
+  },
+});
+const reef = live.reef;
+scene.add(reef.anchor);
 reef.anchor.add(fish.points);
-// Reef-wide bleaching (#117), shared by every polyp's sway shader.
-const bleach = { value: 0 };
-const eco = new EcosystemView({ fish, bleach, statusEl: document.getElementById('reefHealth') });
-
-const swayClock = { value: 0 };
 
 // ?presence=1: headset visitors in this room swim around the reef (#114). This
 // page only watches; it never sends where its own viewer is.
@@ -73,7 +92,7 @@ const hintEl = document.getElementById('hint')!;
 const undoBtn = document.getElementById('undoBtn') as HTMLButtonElement | null;
 const mine = undoBtn
   ? new MyPolyps({
-      reef,
+      reef: live,
       undoBtn,
       noteEl: document.getElementById('mineNote'),
       setHint: (t) => { hintEl.textContent = t; },
@@ -143,8 +162,7 @@ if (config.mode === 'interactive') {
         scale: r.scale,
       });
       placement.reset();
-      reef.addPolyp(saved, true);
-      installEffectsOnNewMeshes();
+      live.addPolyp(saved);
       mine?.planted(saved.id);
       picker.setSubmitting(false);
       picker.setCommittable(false);
@@ -205,63 +223,10 @@ if (config.mode === 'screen') {
   }
 }
 
-function installEffectsOnNewMeshes(): void {
-  for (const obj of reef.all()) {
-    const m = obj as Mesh;
-    if (!m.isMesh) continue;
-    const flags = m.userData as Record<PropertyKey, unknown>;
-    if (!flags[SWAY_INSTALLED]) {
-      installSway(m, swayClock, bleach);
-      flags[SWAY_INSTALLED] = true;
-    }
-    if (!flags[PULSE_INSTALLED]) {
-      const polyp = m.userData.polyp as PublicPolyp | undefined;
-      if (polyp) {
-        installPulse(m, swayClock, polyp.seed);
-        flags[PULSE_INSTALLED] = true;
-      }
-    }
-  }
-}
-
-async function loadInitial(): Promise<void> {
-  try {
-    const state = await fetchReef();
-    if (state.room) showRoomBadge(modeBadge, roomLabel(state.room));
-    for (const p of state.polyps) reef.addPolyp(p, false);
-    for (const d of state.sim) reef.applySim(d);
-    eco.apply(state.ecosystem, { immediate: true });
-    installEffectsOnNewMeshes();
-    // Screen mode is a museum display: no per-visitor highlight.
-    if (config.mode === 'interactive') void mine?.load();
-  } catch (e) {
-    console.error('Failed to load reef', e);
-    if (e instanceof RoomError) {
-      showRoomBadge(modeBadge, e.message);
-      hintEl.textContent = e.message;
-    }
-  }
-}
-
-const socket = new ReefSocket(defaultWsUrl());
-socket.on((msg) => {
-  if (msg.type === 'polyp_added' && !reef.hasPolyp(msg.polyp.id)) {
-    reef.addPolyp(msg.polyp, true);
-    installEffectsOnNewMeshes();
-    const node = reef.node(msg.polyp.id);
-    if (highlights && node) highlights.add(msg.polyp.id, node, performance.now() / 1000);
-    gallery?.polypAdded(msg.polyp);
-  } else if (msg.type === 'polyp_removed') {
-    highlights?.forget(msg.id);
-    if (reef.hasPolyp(msg.id)) gallery?.polypRemoved(msg.id);
-    reef.removePolyp(msg.id);
-    mine?.removed(msg.id);
-  } else if (msg.type === 'sim_update') {
-    for (const d of msg.updates) reef.applySim(d);
-    eco.apply(msg.ecosystem);
-  } else if (msg.type === 'hello') {
+live.socket.on((msg) => {
+  if (msg.type === 'hello') {
     // On every (re)connect: the server forgets a socket when it closes.
-    if (visitors && msg.presence) socket.send(JSON.stringify({ type: 'subscribe' }));
+    if (visitors && msg.presence) live.socket.send(JSON.stringify({ type: 'subscribe' }));
   } else if (msg.type === 'presence') {
     // Hidden tabs don't render, so nothing would cull what they collect.
     if (!document.hidden) visitors?.ingest(msg.visitors, performance.now());
@@ -281,11 +246,8 @@ let lastT = 0;
 function loop(t: number): void {
   const dt = Math.min(0.05, (t - lastT) / 1000 || 0.016);
   lastT = t;
-  swayClock.value = t / 1000;
-  fish.update(dt);
-  eco.update(dt);
   visitors?.update(performance.now());
-  reef.animateGrowth(t);
+  live.update(t, dt);
 
   if (config.mode === 'screen') {
     const pose = computeCinematicPose(t / 1000, { reducedMotion });
@@ -301,5 +263,4 @@ function loop(t: number): void {
 }
 requestAnimationFrame(loop);
 
-void loadInitial();
-socket.connect();
+live.start().catch(() => undefined); // onLoadFailed has it

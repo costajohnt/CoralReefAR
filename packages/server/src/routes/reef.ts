@@ -53,6 +53,7 @@ export function registerReefRoutes(app: FastifyInstance, allRooms: ReefDb, hub: 
     const db = allRooms.forRoom(roomId);
     const now = Date.now();
     return {
+      version: hub.version(roomId),
       polyps: db.listPublicPolyps(),
       sim: config.simRetentionMs > 0 ? db.listSimSince(now - config.simRetentionMs) : db.listSim(),
       // Before the first sim tick there is no saved row; compute a starting
@@ -63,7 +64,7 @@ export function registerReefRoutes(app: FastifyInstance, allRooms: ReefDb, hub: 
   // Per-IP backstop behind the per-visitor write limit (see writeIpBackstop).
   const ipBackstop = writeIpBackstop();
 
-  const readSnapshot = ttlCacheByRoom(buildSnapshot, config.readCacheTtlMs);
+  const readSnapshot = ttlCacheByRoom(buildSnapshot, config.readCacheTtlMs, (id) => hub.version(id));
 
   roomScoped(app, allRooms.storage.rooms, (r) => {
     r.get('/reef', async (req) => {

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { ENGINE_CDN_PATH, perIpRateLimit, ttlCache, cspWithScriptNonce } from './security.js';
+import { ENGINE_CDN_PATH, perIpRateLimit, ttlCache, ttlCacheByRoom, cspWithScriptNonce } from './security.js';
 
 test('cspWithScriptNonce: script-src allows the nonce, not unsafe-inline', () => {
   const csp = cspWithScriptNonce('abc123');
@@ -104,4 +104,15 @@ test('cspWithScriptNonce: admin policy has no CDN, wasm or blob-worker allowance
 
 test('ENGINE_CDN_PATH is a versioned package path, not a bare CDN origin', () => {
   assert.match(ENGINE_CDN_PATH, /^https:\/\/[^/]+\/npm\/@8thwall\/engine-binary@\d+\.\d+\.\d+\/$/);
+});
+
+test('ttlCacheByRoom: a new version drops that room at once, inside the TTL', () => {
+  let version = 'v1';
+  let reads = 0;
+  const read = ttlCacheByRoom(() => ++reads, 60_000, () => version);
+  assert.equal(read(1), 1);
+  assert.equal(read(1), 1);
+  version = 'v2';
+  assert.equal(read(1), 2);
+  assert.equal(read(1), 2);
 });

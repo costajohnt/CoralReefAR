@@ -1,5 +1,5 @@
 import {
-  BufferGeometry, Material, Mesh, Object3D, Points, Texture,
+  BufferGeometry, InstancedMesh, Material, Mesh, Object3D, Points, Texture,
 } from 'three';
 
 function disposeMaterial(mat: Material | Material[]): void {
@@ -20,5 +20,6 @@ export function disposeTree(root: Object3D): void {
     if (g && typeof g.dispose === 'function') g.dispose();
     const m = (o as Mesh | Points).material as Material | Material[] | undefined;
     if (m) disposeMaterial(m);
+    if (o instanceof InstancedMesh) o.dispose(); // frees the per-instance buffers
   });
 }

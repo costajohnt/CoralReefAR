@@ -162,6 +162,21 @@ describe('App on the WebXR path (#116)', () => {
     expect(el('status').textContent).toMatch(/Could not load the reef/);
   });
 
+  test('a retry that works brings back the guidance the error covered', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(fetchReef).mockRejectedValueOnce(new Error('500'))
+      .mockResolvedValueOnce({ polyps: [], sim: [], serverTime: 0 } as unknown as Awaited<ReturnType<typeof fetchReef>>);
+    const tracker = await startApp();
+    await vi.advanceTimersByTimeAsync(0);
+    const guidance = 'Looking for a surface. Move your phone slowly over the floor.';
+    expect(el('status').textContent).toMatch(/Could not load/);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(el('status').textContent).toBe(guidance);
+    tracker.session.dispatchEvent(new Event('end'));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(el('status').textContent).toMatch(/AR ended/);
+  });
+
   test('no fog: it would hide a reef on the floor 2 m away', async () => {
     await startApp();
     const loop = renderer.setAnimationLoop.mock.lastCall![0] as (t: number) => void;
