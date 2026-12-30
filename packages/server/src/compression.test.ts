@@ -17,14 +17,14 @@ test('large JSON is gzipped only for clients that accept it', async () => {
   const get = (url: string, encoding?: string) =>
     app.inject({ url, headers: encoding === undefined ? {} : { 'accept-encoding': encoding } });
 
-  for (const encoding of ['gzip, deflate, br', 'br;q=1, gzip;q=0.5', '*']) {
+  for (const encoding of ['gzip, deflate, br', 'br;q=1, gzip;q=0.5', '*', '*;q=0, gzip']) {
     const r = await get('/big', encoding);
     assert.equal(r.headers['content-encoding'], 'gzip', encoding);
     assert.equal(r.headers['vary'], 'Origin, Accept-Encoding');
     assert.equal(Number(r.headers['content-length']), r.rawPayload.length);
     assert.deepEqual(JSON.parse(gunzipSync(r.rawPayload).toString()), big);
   }
-  for (const encoding of [undefined, 'identity', 'gzip;q=0', 'gzip; q=0.0, br']) {
+  for (const encoding of [undefined, 'identity', 'gzip;q=0', 'gzip; q=0.0, br', 'gzip;q=0, *', '*;q=0']) {
     const r = await get('/big', encoding);
     assert.equal(r.headers['content-encoding'], undefined, encoding);
     assert.deepEqual(r.json(), big);

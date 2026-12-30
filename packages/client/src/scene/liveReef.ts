@@ -58,7 +58,7 @@ export class LiveReef {
         this.planted.clear();
         return fetchReef();
       },
-      reconcile: (state, first) => this.reconcile(state, first),
+      reconcile: (state, first, stale) => this.reconcile(state, first, stale),
       apply: (msg) => this.apply(msg),
       onHello: () => this.planted.clear(),
       canRetry: (err) => !(err instanceof RoomError),
@@ -121,9 +121,10 @@ export class LiveReef {
     }
   }
 
-  private async reconcile(state: ReefState, first: boolean): Promise<void> {
+  private async reconcile(state: ReefState, first: boolean, stale: boolean): Promise<void> {
     const live = new Set(state.polyps.map((p) => p.id));
-    for (const id of this.reef.ids()) {
+    // A stale answer may lack corals planted here; a newer one follows it.
+    if (!stale) for (const id of this.reef.ids()) {
       if (!live.has(id) && !this.planted.has(id)) this.hide(id);
     }
     this.eco.apply(state.ecosystem, { immediate: first });

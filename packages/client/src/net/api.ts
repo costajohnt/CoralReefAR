@@ -23,6 +23,7 @@ export async function submitPolyp(input: PolypInputPayload): Promise<PublicPolyp
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(await ownerHeaders()) },
     body: JSON.stringify(input),
+    signal: AbortSignal.timeout(30_000),
   });
   if (r.status === 429) {
     const body = (await r.json().catch(() => ({ retryAfterMs: 3_600_000 }))) as { retryAfterMs?: number };
@@ -56,7 +57,11 @@ export async function fetchMyPolypIds(): Promise<number[]> {
 export async function undoPolyp(id: number): Promise<void> {
   const headers = await ownerHeaders();
   if (!headers[OWNER_HEADER]) throw new UndoError('no_owner');
-  const r = await fetch(apiUrl(`/reef/polyp/${id}/undo`), { method: 'POST', headers });
+  const r = await fetch(apiUrl(`/reef/polyp/${id}/undo`), {
+    method: 'POST',
+    headers,
+    signal: AbortSignal.timeout(30_000),
+  });
   if (r.ok) return;
   await throwIfRoomError(r);
   const body = (await r.json().catch(() => ({}))) as { error?: string };
