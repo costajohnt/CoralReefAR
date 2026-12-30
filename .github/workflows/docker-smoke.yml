@@ -41,7 +41,7 @@ jobs:
           docker run -d \
             --name coralreef-smoke \
             -p 8787:8787 \
-            -e ADMIN_TOKEN=smoke-test-token \
+            -e ADMIN_TOKEN="$(openssl rand -hex 32)" \
             -e CORS_ORIGINS=* \
             ghcr.io/costajohnt/coralreefar:latest
 

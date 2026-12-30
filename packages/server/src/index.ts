@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { clientIp, clientKey } from './clientAddress.js';
 import { config } from './config.js';
 import { ReefDb } from './db.js';
+import { installErrorHandler } from './errors.js';
 import { Storage } from './storage.js';
 import { Hub } from './hub.js';
 import { registerReefRoutes } from './routes/reef.js';
@@ -88,11 +89,14 @@ export async function makeServer(opts: MakeServerOptions = {}): Promise<MakeServ
     );
   }
   await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+  installErrorHandler(app);
   installSecurityHeaders(app);
   installReadRateLimit(app);
 
   if (!adminToken) {
-    app.log.warn('ADMIN_TOKEN is not set — admin endpoints will reject all requests');
+    app.log.warn(
+      'ADMIN_TOKEN is not set: /api/admin rejects every request, but anyone can reset the tree or delete its pieces',
+    );
   }
 
   app.get('/healthz', async () => ({ ok: true, time: Date.now() }));

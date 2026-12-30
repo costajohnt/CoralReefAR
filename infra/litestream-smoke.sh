@@ -24,6 +24,7 @@ P="reefbk$$"
 NET="$P-net"
 GW="http://$P-gw:7070"
 DEAD="http://nonexistent.invalid:7070"
+ADMIN_TOKEN="$(openssl rand -hex 32)"
 
 cleanup() {
   docker ps -aq --filter "name=^$P-" | xargs docker rm -f >/dev/null 2>&1 || true
@@ -45,11 +46,13 @@ start() {
   name="$P-$1"; vol="$P-$2"
   if [ $# -ge 4 ]; then
     docker run -d --name "$name" --network "$NET" -v "$vol:/data" -e DB_PATH=/data/reef.db \
+      -e ADMIN_TOKEN="$ADMIN_TOKEN" \
       -e BUCKET_NAME="$3" -e AWS_ENDPOINT_URL_S3="$4" -e AWS_ACCESS_KEY_ID=testkey \
       -e AWS_SECRET_ACCESS_KEY=testsecret -e AWS_REGION=us-east-1 \
       -e LITESTREAM_RESTORE_TIMEOUT=15 "$IMAGE" >/dev/null
   else
     docker run -d --name "$name" --network "$NET" -v "$vol:/data" -e DB_PATH=/data/reef.db \
+      -e ADMIN_TOKEN="$ADMIN_TOKEN" \
       "$IMAGE" >/dev/null
   fi
 }

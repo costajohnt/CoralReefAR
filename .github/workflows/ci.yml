@@ -95,7 +95,7 @@ jobs:
 
       - name: Smoke test /healthz
         run: |
-          docker run -d --name reef -p 8787:8787 reef-server:ci
+          docker run -d --name reef -p 8787:8787 -e ADMIN_TOKEN="$(openssl rand -hex 32)" reef-server:ci
           ok=0
           for _ in $(seq 1 30); do
             if curl -fsS http://localhost:8787/healthz >/dev/null; then ok=1; break; fi
@@ -129,7 +129,7 @@ jobs:
       - name: Smoke test the Fly volume path (DB on /data, written as non-root)
         run: |
           docker volume create reef-ci-data >/dev/null
-          docker run -d --name reefvol -e DB_PATH=/data/reef.db \
+          docker run -d --name reefvol -e DB_PATH=/data/reef.db -e ADMIN_TOKEN="$(openssl rand -hex 32)" \
             -v reef-ci-data:/data -p 8788:8787 reef-server:ci
           ok=0
           for _ in $(seq 1 30); do

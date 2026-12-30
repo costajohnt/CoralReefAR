@@ -18,6 +18,8 @@ services:
       - NODE_ENV=production
       - PORT=8787
       - DB_PATH=/data/reef.db
+      # At least 32 characters: the server refuses to start in production with
+      # an empty, placeholder or short token.
       - ADMIN_TOKEN=${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
       # Required under NODE_ENV=production: the server fails closed
       # (assertProductionCorsSafe) and refuses to start if CORS_ORIGINS is
@@ -27,11 +29,17 @@ services:
       # Requests arrive through the cloudflared tunnel below, so trust its one
       # X-Forwarded-For hop for req.ip (the key every rate limit uses).
       - TRUST_PROXY_HOPS=1
-      # Rate limits are opt-in and default off while the project is in
-      # testing. Uncomment to re-enable for production.
-      # - RATE_LIMIT_WINDOW_MS=3600000
-      # - RATE_LIMIT_MAX=1
-      # - READ_RATE_LIMIT_PER_MIN=60
+      # The same limits as fly.toml (a test keeps them equal); the code
+      # defaults are off. Override any of them in .env; 0 turns one off.
+      # What each does: docs/runbook.md.
+      - RATE_LIMIT_WINDOW_MS=${RATE_LIMIT_WINDOW_MS:-3600000}
+      - RATE_LIMIT_MAX=${RATE_LIMIT_MAX:-1}
+      - RATE_LIMIT_IP_MAX=${RATE_LIMIT_IP_MAX:-50}
+      - QUEST_RATE_LIMIT_MAX=${QUEST_RATE_LIMIT_MAX:-0}
+      - READ_RATE_LIMIT_PER_MIN=${READ_RATE_LIMIT_PER_MIN:-300}
+      - READ_CACHE_TTL_MS=${READ_CACHE_TTL_MS:-1000}
+      # Raise for a venue where more than 50 visitors share one public address.
+      - WS_MAX_CLIENTS_PER_IP=${WS_MAX_CLIENTS_PER_IP:-50}
 
   tunnel:
     image: cloudflare/cloudflared:latest

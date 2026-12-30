@@ -1,3 +1,4 @@
+import { assertProductionAdminTokenSafe } from './adminToken.js';
 import { assertProductionCorsSafe } from './cors.js';
 
 export const config = {
@@ -74,7 +75,7 @@ export const config = {
   maxRooms: Number(process.env.MAX_ROOMS ?? 50),
   roomMaxPolyps: Number(process.env.ROOM_MAX_POLYPS ?? 5000),
   // Adds reef_room_* gauges labelled by slug to /metrics. Off by default to
-  // keep label cardinality down.
+  // keep label cardinality down. Needs METRICS_TOKEN (checked below).
   metricsPerRoom: process.env.METRICS_PER_ROOM === '1',
   // Quest co-presence (#114): relay anonymous head poses between headsets over
   // /ws. Off unless PRESENCE_ENABLED=1 (awaiting headset validation). Memory
@@ -207,6 +208,14 @@ if (
       `got ${JSON.stringify(process.env.TREE_ROOT_SEED)}`,
   );
 }
+
+// Rooms are unlisted, and an open /metrics with per-room gauges would list every
+// one of their slugs.
+if (config.metricsPerRoom && !config.metricsToken) {
+  throw new Error('METRICS_PER_ROOM=1 needs METRICS_TOKEN: it puts every unlisted room name on /metrics.');
+}
+
+assertProductionAdminTokenSafe(config.adminToken, process.env.NODE_ENV);
 
 // Fail closed on CORS in production: refuse to start if origins are wide-open
 // or unset. Testing keeps the convenient `*` default.

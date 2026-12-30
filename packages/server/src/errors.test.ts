@@ -1,5 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import Fastify from 'fastify';
+import { installErrorHandler } from './errors.js';
 import { makeServer } from './index.js';
 
 const polyp = {
@@ -44,6 +46,26 @@ test('errors: 4xx raised by Fastify keep their status and body', async () => {
     const malformed = await post('{oops');
     assert.equal(malformed.statusCode, 400);
     assert.match((malformed.json() as { message: string }).message, /JSON/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('errors: a 5xx keeps its status and is logged in full', async () => {
+  const lines: string[] = [];
+  const app = Fastify({ logger: { level: 'error', stream: { write: (l: string) => { lines.push(l); } } } });
+  installErrorHandler(app);
+  app.get('/full', async () => { throw new Error('disk is full'); });
+  app.get('/busy', async () => { throw Object.assign(new Error('db is busy'), { statusCode: 503 }); });
+  try {
+    for (const [url, status, text] of [['/full', 500, 'disk is full'], ['/busy', 503, 'db is busy']] as const) {
+      lines.length = 0;
+      const r = await app.inject({ method: 'GET', url });
+      assert.equal(r.statusCode, status);
+      assert.deepEqual(r.json(), { error: 'internal_error' });
+      assert.equal(lines.length, 1);
+      assert.ok(lines[0]!.includes(text), lines[0]);
+    }
   } finally {
     await app.close();
   }

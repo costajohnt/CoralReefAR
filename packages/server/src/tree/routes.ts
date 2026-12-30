@@ -58,6 +58,14 @@ export function registerTreeRoutes(app: FastifyInstance, allRooms: TreeDb, hub: 
         return { error: 'room_full' };
       }
 
+      // Every root is drawn at the centre, so a second one would overlap the
+      // tree and only an admin could remove it. Refused before the IP backstop
+      // so it doesn't cost the visitor a plant. Reset seeds its own root.
+      if (parsed.data.parentId === null && tree.hasLiveRoot()) {
+        reply.code(409);
+        return { error: 'root_exists' };
+      }
+
       // Tree plants carry no owner token, so a per-visitor limit would collide
       // for visitors sharing venue wifi and a phone model (audit H3). The only
       // write limit here is the per-IP backstop (RATE_LIMIT_IP_MAX); the UA|IP
@@ -93,8 +101,7 @@ export function registerTreeRoutes(app: FastifyInstance, allRooms: TreeDb, hub: 
         if (/parent not found/i.test(msg)) { reply.code(404); return { error: msg }; }
         if (/already claim/i.test(msg))    { reply.code(409); return { error: msg }; }
         if (/out of range/i.test(msg))     { reply.code(400); return { error: msg }; }
-        reply.code(500);
-        return { error: msg };
+        throw e; // installErrorHandler logs it and answers 500 without the text
       }
       // Best-effort notification: a broadcast failure must not turn a
       // successfully persisted polyp into a 500 the client would retry — a retry

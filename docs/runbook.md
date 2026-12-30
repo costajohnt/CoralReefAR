@@ -8,7 +8,8 @@ day-2 tuning.
 
 Every protection ships **off by default in code** so local and hands-on testing
 isn't throttled. Production turns them on via `fly.toml`'s `[env]` block (or the
-container environment for a self-hosted deploy):
+container environment for a self-hosted deploy; `docker-compose.yml` sets the
+same limits):
 
 | Env var | Prod value | Effect |
 |---|---|---|
@@ -26,12 +27,12 @@ container environment for a self-hosted deploy):
 | `WS_MAX_CLIENTS_PER_IP` | `50` (default) | Most of those connections one client address (an IPv4 address or an IPv6 /64) may hold, in any room, `main` included. Raise it for a venue where more visitors than that share one public address. `0` = off. |
 | `MAX_ROOMS` | `50` (default) | Most rooms that can exist, counting `main` and archived ones. |
 | `ROOM_MAX_POLYPS` | `5000` (default) | Live corals, and separately live tree pieces, per room; plants beyond it get `409 room_full`. Not applied to `main`. `0` = off. |
-| `METRICS_PER_ROOM` | unset (off) | `1` adds `reef_room_polyps` and `reef_room_ws_clients`, labelled by room slug, to `/metrics`. |
+| `METRICS_PER_ROOM` | unset (off) | `1` adds `reef_room_polyps` and `reef_room_ws_clients`, labelled by room slug, to `/metrics`. Rooms are unlisted, so the server refuses to start with this on and `METRICS_TOKEN` unset. |
 | `PRESENCE_ENABLED` | unset (off) | `1` turns on Quest co-presence (#114): headsets opened with `quest.html?presence=1` send their head pose over `/ws` (5 Hz, reef-local, anonymous per-connection id) and see each other as clownfish, and `playground.html?presence=1` (interactive or gallery) shows them around the reef without sending anything about its own viewer. A pose is erased from memory 2 s after its last update. Memory only, never written to SQLite. Off until validated on headsets. |
 | `PRESENCE_MAX_VISITORS` | `16` | Most other visitors one client is sent per presence frame (newest first). |
 | `SIM_RETENTION_MS` | `2592000000` (30d, default) | Prune sim decorations older than this. `0` = keep all. |
 | `SNAPSHOT_RETENTION_COUNT` | `90` (default) | Keep the N most recent daily snapshots. `0` = keep all. |
-| `ADMIN_TOKEN` | secret | Gates the reef admin routes and (when set) the destructive tree reset/delete. |
+| `ADMIN_TOKEN` | secret | Gates the reef admin routes and (when set) the destructive tree reset/delete. **Required in production**: with `NODE_ENV=production` the server refuses to start if it is empty, the `.env.example` placeholder, or shorter than 32 characters. Generate one with `openssl rand -hex 32`. |
 | `OWNER_HASH_SECRET` | secret (optional) | HMAC key for the stored "my polyps" owner hash. Unset = salted SHA-256 (the client token is already a hash of a 256-bit random ID). Changing it later orphans existing ownership (highlights stop; nothing breaks). |
 | `METRICS_TOKEN` | secret (optional) | When set, `GET /metrics` requires `Authorization: Bearer <token>`. |
 | `CORS_ORIGINS` | the deployed origin | Comma-separated allowlist. **Required in production**: with `NODE_ENV=production` the server refuses to start if this is `*` or unset (fail-closed). `*` stays the convenient default in dev/test. With explicit origins, WebSocket upgrades from any other site are refused with `403`; same-origin pages are always allowed. |
