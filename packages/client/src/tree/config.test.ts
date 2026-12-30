@@ -4,12 +4,11 @@ import { readTreeConfig } from './config.js';
 describe('readTreeConfig', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  test('defaults: interactive mode, not readonly, apiBase empty (same origin)', () => {
+  test('defaults: interactive mode, not readonly', () => {
     vi.stubGlobal('location', { search: '' });
     expect(readTreeConfig()).toEqual({
       mode: 'interactive',
       readonly: false,
-      apiBase: '',
     });
   });
 
@@ -23,11 +22,6 @@ describe('readTreeConfig', () => {
     expect(readTreeConfig().readonly).toBe(true);
   });
 
-  test('?api=http://localhost:8787 → apiBase set', () => {
-    vi.stubGlobal('location', { search: '?api=http://localhost:8787' });
-    expect(readTreeConfig().apiBase).toBe('http://localhost:8787');
-  });
-
   test('unknown mode falls back to interactive', () => {
     vi.stubGlobal('location', { search: '?mode=rubbish' });
     expect(readTreeConfig().mode).toBe('interactive');
@@ -37,6 +31,5 @@ describe('readTreeConfig', () => {
     vi.stubGlobal('location', { search: '?mode=screen&api=http://reef.example' });
     const c = readTreeConfig();
     expect(c.mode).toBe('screen');
-    expect(c.apiBase).toBe('http://reef.example');
   });
 });

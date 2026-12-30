@@ -10,6 +10,8 @@
  * like a pre-#112 client: polyps are unowned, no highlight, no undo.
  */
 
+import { apiBase } from './urls.js';
+
 export const OWNER_STORAGE_KEY = 'reef.ownerId';
 const ID_RE = /^[0-9a-f]{64}$/;
 
@@ -38,12 +40,21 @@ function loadOrCreateOwnerId(): string {
   return id;
 }
 
+/**
+ * A link can point the page at any server with `?api=`. Salting the token with
+ * that address means the server can't use it to undo polyps on the real one.
+ */
+function overrideSalt(): string {
+  const base = apiBase();
+  return new URLSearchParams(window.location.search).get('api') ? `@${base}` : '';
+}
+
 /** Hex SHA-256 of this device's owner ID, or null if it can't be computed. */
 export function getOwnerToken(): Promise<string | null> {
   tokenPromise ??= (async () => {
     try {
       const id = loadOrCreateOwnerId();
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id + overrideSalt()));
       return toHex(new Uint8Array(digest));
     } catch {
       return null;

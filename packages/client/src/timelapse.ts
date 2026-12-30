@@ -16,7 +16,8 @@ import {
 } from './timelapse/recorder.js';
 import { wireVideoExport } from './timelapse/videoExport.js';
 import { downloadBlob } from './ui/download.js';
-import { roomApi, throwIfRoomError } from './net/room.js';
+import { throwIfRoomError } from './net/room.js';
+import { apiUrl } from './net/urls.js';
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;
 const metaEl = document.getElementById('meta')!;
@@ -39,7 +40,13 @@ const camera = new PerspectiveCamera(45, 1, 0.01, 20);
 const reefGroup = new Group();
 scene.add(reefGroup);
 
+// While a video records, the recorder drives rendering frame by frame; the
+// live loop keeps ticking but doesn't draw.
+let recording = false;
+
 function resize(): void {
+  // The video crop was computed for the size at the start of the recording.
+  if (recording) return;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   renderer.setSize(w, h, false);
@@ -57,9 +64,6 @@ function renderAt(azim: number): void {
   renderer.render(scene, camera);
 }
 
-// While a video records, the recorder drives rendering frame by frame; the
-// live loop keeps ticking but doesn't draw.
-let recording = false;
 function render(t: number): void {
   if (!recording) renderAt(t * ORBIT_RAD_PER_MS);
   requestAnimationFrame(render);
@@ -84,14 +88,14 @@ function applySnapshot(body: SnapshotBody): void {
 }
 
 async function loadList(): Promise<SnapshotMeta[]> {
-  const r = await fetch(roomApi('/snapshots'));
+  const r = await fetch(apiUrl('/snapshots'));
   await throwIfRoomError(r);
   if (!r.ok) throw new Error(`snapshots ${r.status}`);
   return r.json() as Promise<SnapshotMeta[]>;
 }
 
 async function loadSnapshot(id: number): Promise<SnapshotBody> {
-  const r = await fetch(roomApi(`/snapshots/${id}`));
+  const r = await fetch(apiUrl(`/snapshots/${id}`));
   if (!r.ok) throw new Error(`snapshot ${id}: ${r.status}`);
   const wrapper = await r.json() as { stateJson: string };
   return JSON.parse(wrapper.stateJson) as SnapshotBody;
@@ -197,6 +201,7 @@ wireVideoExport(
     setBusy: (busy) => {
       recording = busy;
       player.setLocked(busy);
+      if (!busy) resize();
     },
   },
 );

@@ -1,5 +1,5 @@
 import { WS_ROOM_NOT_FOUND, dispatchMessage, type MessageHandler, type ServerMessage } from '@reef/shared';
-import { roomQuery } from './room.js';
+import { wsUrl } from './urls.js';
 
 /**
  * Reconnecting WebSocket with exponential backoff. Capped at 30s between
@@ -59,7 +59,5 @@ export class ReefSocket {
 }
 
 export function defaultWsUrl(): string {
-  const l = window.location;
-  const proto = l.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${l.host}/ws${roomQuery()}`;
+  return wsUrl('/ws');
 }

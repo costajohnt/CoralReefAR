@@ -9,7 +9,8 @@ import { FishSchool } from './sim/fish.js';
 import { EcosystemView } from './sim/ecosystemView.js';
 import { fetchReef, submitPolyp, RateLimitError } from './net/api.js';
 import { ReefSocket, defaultWsUrl } from './net/ws.js';
-import { RoomError, roomApi, roomLabel, roomQuery, showRoomBadge } from './net/room.js';
+import { apiUrl } from './net/urls.js';
+import { RoomError, roomLabel, showRoomBadge } from './net/room.js';
 import { createPedestal } from './playground/scene.js';
 import { readPlaygroundConfig } from './playground/config.js';
 import { Placement } from './placement.js';
@@ -189,7 +190,7 @@ if (config.mode === 'screen') {
       {
         plantUrl: config.plantUrl,
         fetchStats: async (): Promise<GalleryStats> => {
-          const r = await fetch(`${config.apiBase}${roomApi('/stats')}`);
+          const r = await fetch(apiUrl('/stats'));
           if (!r.ok) throw new Error(`stats ${r.status}`);
           const j = (await r.json()) as { total: number; contributors?: number; asOf?: number };
           return {
@@ -242,16 +243,7 @@ async function loadInitial(): Promise<void> {
   }
 }
 
-// Build the WebSocket URL. If config.apiBase is set (dev override), swap the
-// protocol + host onto the default path. Otherwise use same-origin default.
-function buildWsUrl(): string {
-  if (!config.apiBase) return defaultWsUrl();
-  const u = new URL(config.apiBase);
-  const proto = u.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${u.host}/ws${roomQuery()}`;
-}
-
-const socket = new ReefSocket(buildWsUrl());
+const socket = new ReefSocket(defaultWsUrl());
 socket.on((msg) => {
   if (msg.type === 'polyp_added' && !reef.hasPolyp(msg.polyp.id)) {
     reef.addPolyp(msg.polyp, true);

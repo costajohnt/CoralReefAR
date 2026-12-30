@@ -6,7 +6,8 @@ import {
   type TreePolypInput,
   type TreeServerMessage,
 } from '@reef/shared';
-import { roomApi, roomQuery, throwIfRoomError } from '../net/room.js';
+import { throwIfRoomError } from '../net/room.js';
+import { apiUrl, wsUrl } from '../net/urls.js';
 
 export interface TreeFetchResult {
   polyps: PublicTreePolyp[];
@@ -17,8 +18,8 @@ export interface TreeFetchResult {
   room?: RoomInfo;
 }
 
-export async function fetchTree(apiBase = ''): Promise<TreeFetchResult> {
-  const r = await fetch(`${apiBase}${roomApi('/tree')}`);
+export async function fetchTree(): Promise<TreeFetchResult> {
+  const r = await fetch(apiUrl('/tree'));
   await throwIfRoomError(r);
   if (!r.ok) throw new Error(`fetchTree ${r.status}`);
   return r.json() as Promise<TreeFetchResult>;
@@ -33,8 +34,8 @@ export function hideAdminOnlyControls(adminGated: boolean | undefined): void {
   }
 }
 
-export async function submitTreePolyp(input: TreePolypInput, apiBase = ''): Promise<PublicTreePolyp> {
-  const r = await fetch(`${apiBase}${roomApi('/tree/polyp')}`, {
+export async function submitTreePolyp(input: TreePolypInput): Promise<PublicTreePolyp> {
+  const r = await fetch(apiUrl('/tree/polyp'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
@@ -47,8 +48,8 @@ export async function submitTreePolyp(input: TreePolypInput, apiBase = ''): Prom
   return r.json() as Promise<PublicTreePolyp>;
 }
 
-export async function resetTree(apiBase = ''): Promise<{ polyps: PublicTreePolyp[] }> {
-  const r = await fetch(`${apiBase}${roomApi('/tree/reset')}`, { method: 'POST' });
+export async function resetTree(): Promise<{ polyps: PublicTreePolyp[] }> {
+  const r = await fetch(apiUrl('/tree/reset'), { method: 'POST' });
   await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');
@@ -57,8 +58,8 @@ export async function resetTree(apiBase = ''): Promise<{ polyps: PublicTreePolyp
   return r.json() as Promise<{ polyps: PublicTreePolyp[] }>;
 }
 
-export async function deleteTreePolyp(id: number, apiBase = ''): Promise<void> {
-  const r = await fetch(`${apiBase}${roomApi(`/tree/polyp/${id}`)}`, { method: 'DELETE' });
+export async function deleteTreePolyp(id: number): Promise<void> {
+  const r = await fetch(apiUrl(`/tree/polyp/${id}`), { method: 'DELETE' });
   await throwIfRoomError(r);
   if (!r.ok) {
     const detail = await r.text().catch(() => '');
@@ -116,7 +117,5 @@ export class TreeSocket {
 }
 
 export function defaultTreeWsUrl(): string {
-  const l = window.location;
-  const proto = l.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${l.host}/ws/tree${roomQuery()}`;
+  return wsUrl('/ws/tree');
 }
