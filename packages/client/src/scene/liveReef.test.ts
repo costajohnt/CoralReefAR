@@ -77,6 +77,16 @@ describe('LiveReef', () => {
     expect(onRemoved.mock.calls).toEqual([[1]]);
   });
 
+  test('a coral this page cannot build does not hide the others', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    server.polyps = [coral(1), { ...coral(2), species: 'future' as PublicPolyp['species'] }, coral(3)];
+    const onLoaded = vi.fn();
+    const l = await start({ onLoaded });
+    expect(ids(l)).toEqual([1, 3]);
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
+
   test('loading the same decorations again changes nothing', async () => {
     server.sim = [barnacle(1, 5), { ...barnacle(1, 6), kind: 'algae' }];
     const l = await start();

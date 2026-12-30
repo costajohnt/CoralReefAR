@@ -164,7 +164,7 @@ export class App {
       // The tap that placed the reef can still deliver its touchend and click.
       if (this.xrLoop) this.placementLockedUntil = Date.now() + 500;
       // Placement statuses overwrite a load error, so say it again here.
-      this.setStatus(this.loadFailed ? LOAD_FAILED : TAP_TO_PLACE);
+      this.setStatus(TAP_TO_PLACE, this.loadFailed ? LOAD_FAILED : TAP_TO_PLACE);
       this.picker.show();
     });
     this.tracker.onAnchorLost(() => {
@@ -217,6 +217,7 @@ export class App {
     session.addEventListener('end', () => {
       this.renderer.setAnimationLoop(null);
       this.running = false;
+      this.live.stop();
       this.setStatus('AR ended. Refresh to start again.');
     });
     guidePlacement(tracker, this.scene, this.live.reef.anchor, (t) => this.setStatus(t));
@@ -242,10 +243,7 @@ export class App {
   private onLoaded(state: ReefState, first: boolean): void {
     if (!first) return;
     this.statusPrefix = state.room ? `${roomLabel(state.room)}: ` : '';
-    if (this.loadFailed) {
-      this.loadFailed = false;
-      this.statusText = this.anchored ? TAP_TO_PLACE : LOOKING;
-    }
+    this.loadFailed = false;
     this.setStatus(this.statusText);
     const count = state.polyps.length;
     if (count > 0) {
@@ -267,7 +265,7 @@ export class App {
       this.statusPrefix = `${e.message} `;
       this.setStatus('');
     } else {
-      this.setStatus(LOAD_FAILED);
+      this.setStatus(this.statusText, LOAD_FAILED);
     }
   }
 
@@ -415,9 +413,10 @@ export class App {
     if (!this.engineLoop) this.camera.updateProjectionMatrix();
   }
 
-  private setStatus(text: string): void {
+  /** `shown` covers `text` for now, such as with a load error. */
+  private setStatus(text: string, shown = text): void {
     this.statusText = text;
-    this.statusEl.textContent = this.statusPrefix + text;
+    this.statusEl.textContent = this.statusPrefix + shown;
     this.statusEl.classList.remove('hidden');
   }
 
