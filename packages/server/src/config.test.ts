@@ -24,6 +24,8 @@ test('config: malformed rate-limit knobs fail loud instead of disabling the limi
     ['WS_MAX_CLIENTS_PER_IP', '5o'],
     ['TRUSTED_CLIENT_IP_HEADER', 'fly client ip'],
     ['TRUSTED_CLIENT_IP_HEADER', 'fly-client-ip,x-real-ip'],
+    ['SIM_INTERVAL_MS', '1h'],
+    ['SNAPSHOT_INTERVAL_MS', '8640000000'], // over 2^31-1, which Node turns into 1 ms
     ['RATE_LIMIT_WINDOW_MS', '0'],
     ['RATE_LIMIT_WINDOW_MS', 'abc'],
   ] as const) {
