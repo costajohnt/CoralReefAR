@@ -4,12 +4,11 @@ import { readPlaygroundConfig } from './config.js';
 describe('readPlaygroundConfig', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  test('defaults: interactive mode, not readonly, apiBase empty (same origin)', () => {
+  test('defaults: interactive mode, not readonly', () => {
     vi.stubGlobal('location', { search: '', origin: 'https://reef.example' });
     expect(readPlaygroundConfig()).toEqual({
       mode: 'interactive',
       readonly: false,
-      apiBase: '',
       plantUrl: 'https://reef.example/',
     });
   });
@@ -24,11 +23,6 @@ describe('readPlaygroundConfig', () => {
     expect(readPlaygroundConfig().readonly).toBe(true);
   });
 
-  test('?api=http://localhost:8787 → apiBase set', () => {
-    vi.stubGlobal('location', { search: '?api=http://localhost:8787' });
-    expect(readPlaygroundConfig().apiBase).toBe('http://localhost:8787');
-  });
-
   test('unknown mode falls back to interactive', () => {
     vi.stubGlobal('location', { search: '?mode=rubbish' });
     expect(readPlaygroundConfig().mode).toBe('interactive');
@@ -38,7 +32,6 @@ describe('readPlaygroundConfig', () => {
     vi.stubGlobal('location', { search: '?mode=screen&api=http://reef.example' });
     const c = readPlaygroundConfig();
     expect(c.mode).toBe('screen');
-    expect(c.apiBase).toBe('http://reef.example');
   });
 
   test('?mode=gallery is an alias for screen mode', () => {

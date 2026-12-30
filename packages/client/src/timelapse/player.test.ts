@@ -185,6 +185,51 @@ describe('createTimelapsePlayer — playback', () => {
     player.dispose(); // disposed → the suspended loop exits at its next check, no dispatch
   });
 
+  test('playback waits for a slow snapshot before moving on', async () => {
+    vi.useFakeTimers();
+    const loader = deferredLoader();
+    const applySnapshot = vi.fn();
+    const player = createTimelapsePlayer(dom(), {
+      loadList: async () => [meta(10), meta(20), meta(30)],
+      loadSnapshot: loader.loadSnapshot,
+      applySnapshot,
+      frameDelayMs: 400,
+    });
+    await player.init();
+    const d = dom();
+    d.playBtn.click();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(d.scrubEl.value).toBe('0');
+    loader.resolve(10);
+    await vi.advanceTimersByTimeAsync(399);
+    expect(applySnapshot).toHaveBeenLastCalledWith(body(10));
+    expect(d.scrubEl.value).toBe('0');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(d.scrubEl.value).toBe('1');
+    player.dispose();
+    vi.useRealTimers();
+  });
+
+  test('Pause then Play quickly keeps one loop at normal speed', async () => {
+    vi.useFakeTimers();
+    const player = createTimelapsePlayer(dom(), {
+      loadList: async () => [1, 2, 3, 4, 5, 6, 7, 8].map((id) => meta(id)),
+      loadSnapshot: async (id) => body(id),
+      applySnapshot: vi.fn(),
+      frameDelayMs: 400,
+    });
+    await player.init(); // value = '7'
+    const d = dom();
+    d.playBtn.click(); // 0
+    await vi.advanceTimersByTimeAsync(100);
+    d.playBtn.click();
+    d.playBtn.click(); // 1
+    await vi.advanceTimersByTimeAsync(810); // two more frames
+    expect(d.scrubEl.value).toBe('3');
+    player.dispose();
+    vi.useRealTimers();
+  });
+
   test('dispose() removes the listeners — a later scrub is a no-op', async () => {
     const applySnapshot = vi.fn();
     const player = createTimelapsePlayer(dom(), {

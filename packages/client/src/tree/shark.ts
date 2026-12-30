@@ -56,8 +56,8 @@ export class Shark {
       metalness: 0.1,
     });
 
-    // Body: stretched sphere along local -Z so lookAt orients the snout
-    // forward. Keeping it as a single primitive keeps the silhouette
+    // Body: stretched sphere with the snout along local -Z, which update() points
+    // along the orbit. Keeping it as a single primitive keeps the silhouette
     // recognizable from distance without tanking perf.
     const bodyGeom = new SphereGeometry(BODY_RADIUS, 20, 14);
     const body = new Mesh(bodyGeom, bodyMat);
@@ -139,7 +139,8 @@ export class Shark {
       0,
       Math.cos(angle) * this.direction,
     );
-    this.group.lookAt(this.group.position.clone().add(tangent));
+    // lookAt turns +Z to the target and the model faces -Z, so aim behind it.
+    this.group.lookAt(this.group.position.clone().sub(tangent));
 
     // Tail wag — slow sinuous sway, just a few degrees either side.
     this.tailNode.rotation.y = Math.sin(clockSec * 3.2) * 0.22;

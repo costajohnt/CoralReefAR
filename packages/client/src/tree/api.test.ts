@@ -36,13 +36,6 @@ describe('fetchTree', () => {
     expect(fetchMock.mock.calls[0]![0]).toBe('/api/tree');
   });
 
-  test('respects the apiBase parameter', async () => {
-    mockFetch(200, { polyps: [], serverTime: 0 });
-    await fetchTree('https://api.example.com');
-    const fetchMock = vi.mocked(globalThis.fetch as typeof fetch);
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.com/api/tree');
-  });
-
   test('throws on non-OK response with status in message', async () => {
     mockFetch(500, {});
     await expect(fetchTree()).rejects.toThrowError(/fetchTree 500/);
@@ -72,13 +65,6 @@ describe('submitTreePolyp', () => {
     expect((init as RequestInit).headers).toMatchObject({ 'content-type': 'application/json' });
     expect(JSON.parse((init as RequestInit).body as string)).toEqual(validInput);
     expect(result.id).toBe(1);
-  });
-
-  test('respects the apiBase parameter', async () => {
-    mockFetch(201, { id: 2, ...validInput, createdAt: 1 });
-    await submitTreePolyp(validInput, 'https://api.example.com');
-    const fetchMock = vi.mocked(globalThis.fetch as typeof fetch);
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.com/api/tree/polyp');
   });
 
   test('throws on non-OK response with status in message', async () => {

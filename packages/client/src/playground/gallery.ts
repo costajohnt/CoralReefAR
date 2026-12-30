@@ -19,12 +19,15 @@ export const MAX_RING_RADIUS = 0.035;
 const MAX_BOOST = 1.2;
 const RING_NAME = 'arrival-ring';
 
-/** Ring scale/opacity `elapsedSec` after arrival, or null once it's over. */
+/** Ring scale/opacity `sinceArrivalSec` after arrival, or null once it's over. */
 export function arrivalGlow(
-  elapsedSec: number,
+  sinceArrivalSec: number,
   reducedMotion: boolean,
 ): { scale: number; opacity: number; boost: number } | null {
-  if (elapsedSec < 0 || elapsedSec > ARRIVAL_HIGHLIGHT_SEC) return null;
+  // Negative on the first frame: a frame's timestamp is taken when it starts,
+  // which can be just before the polyp arrived.
+  const elapsedSec = Math.max(0, sinceArrivalSec);
+  if (elapsedSec > ARRIVAL_HIGHLIGHT_SEC) return null;
   const envelope = Math.pow(1 - elapsedSec / ARRIVAL_HIGHLIGHT_SEC, 1.5);
   const scale = reducedMotion
     ? 1

@@ -12,7 +12,6 @@ export interface EffectsDeps {
   indicators: AttachIndicators;
   picker: TreePicker;
   hintEl: HTMLElement;
-  apiBase: string;
   /** Called by async callbacks inside effects to drive state transitions. */
   dispatch: (action: TreeAction) => void;
   /** Factory for adding a fetched polyp set back into the reef. Called after
@@ -105,9 +104,13 @@ export function createEffects(deps: EffectsDeps): Effects {
             attachIndex: next.attachIndex,
             attachYaw: next.yawRad,
           },
-          deps.apiBase,
         ).then(
-          (polyp) => deps.dispatch({ type: 'COMMIT_RESOLVED', polypId: polyp.id }),
+          (polyp) => {
+            // The socket sends it too, but may be reconnecting. Ids stop
+            // duplicates, and a piece whose parent was reset away is skipped.
+            deps.addPiecesAndRefresh([polyp]);
+            deps.dispatch({ type: 'COMMIT_RESOLVED', polypId: polyp.id });
+          },
           (err: unknown) => {
             const msg = err instanceof Error ? err.message : String(err);
             deps.hintEl.textContent = `Grow failed: ${msg}`;
@@ -144,8 +147,12 @@ export function createEffects(deps: EffectsDeps): Effects {
       // Undo clicked: idle → undoing. Fire DELETE and wire resolution.
       if (prev.kind === 'idle' && next.kind === 'undoing') {
         deps.hintEl.textContent = 'Undoing…';
-        deleteTreePolyp(next.polypId, deps.apiBase).then(
-          () => deps.dispatch({ type: 'UNDO_RESOLVED' }),
+        deleteTreePolyp(next.polypId).then(
+          () => {
+            deps.treeReef.removePiece(next.polypId);
+            deps.indicators.refresh(deps.treeReef.getAvailableAttachPoints());
+            deps.dispatch({ type: 'UNDO_RESOLVED' });
+          },
           (err: unknown) => {
             const msg = err instanceof Error ? err.message : String(err);
             deps.hintEl.textContent = `Undo failed: ${msg}`;
@@ -171,17 +178,20 @@ export function createEffects(deps: EffectsDeps): Effects {
         deps.placement.reset();
         deps.picker.setCommittable(false);
         deps.hintEl.textContent = 'Clearing…';
-        resetTree(deps.apiBase).then(
+        resetTree().then(
           async () => {
             // Clear local reef, then re-fetch authoritative state.
             deps.treeReef.clear();
             deps.indicators.refresh([]);
             try {
-              const { polyps } = await fetchTree(deps.apiBase);
+              const { polyps } = await fetchTree();
               deps.addPiecesAndRefresh(polyps);
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
-              deps.hintEl.textContent = `Clear: re-fetch failed — ${msg}`;
+              deps.hintEl.textContent = `Cleared, but reloading the tree failed: ${msg}. Refresh to try again.`;
+              // Not RESET_RESOLVED: its success hint would hide this one.
+              deps.dispatch({ type: 'RESET_REJECTED', error: msg });
+              return;
             }
             deps.dispatch({ type: 'RESET_RESOLVED' });
           },

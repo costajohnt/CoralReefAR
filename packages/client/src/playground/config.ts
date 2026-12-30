@@ -6,8 +6,6 @@ export type PlaygroundMode = 'interactive' | 'screen';
 export interface PlaygroundConfig {
   mode: PlaygroundMode;
   readonly: boolean;
-  /** Empty string = same origin. Otherwise a URL like `http://localhost:8787`. */
-  apiBase: string;
   /** Where the gallery QR code sends visitors to plant (screen mode). */
   plantUrl: string;
 }
@@ -50,10 +48,9 @@ export function readPlaygroundConfig(): PlaygroundConfig {
   // same surface as `screen`.
   const mode: PlaygroundMode = rawMode === 'screen' || rawMode === 'gallery' ? 'screen' : 'interactive';
   const readonly = params.get('readonly') === '1';
-  const apiBase = params.get('api') ?? '';
   // Default: the AR planting app at this origin's root. ?plant= may point it
   // elsewhere on the same origin (e.g. /quest.html).
   const origin = globalThis.location?.origin ?? '';
   const plantUrl = sameOriginUrl(params.get('plant'), origin) ?? `${origin}/`;
-  return { mode, readonly, apiBase, plantUrl: inThisRoom(plantUrl) };
+  return { mode, readonly, plantUrl: inThisRoom(plantUrl) };
 }

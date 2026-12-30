@@ -59,6 +59,8 @@ export function createTimelapsePlayer(dom: TimelapseDom, deps: TimelapseDeps): T
   const frameDelay = deps.frameDelayMs ?? 400;
   let snapshots: SnapshotMeta[] = [];
   let playing = false;
+  // Each loop owns a token, so Pause then Play cannot leave two running.
+  let loopToken = 0;
   let scrubToken = 0;
   let disposed = false;
 
@@ -90,7 +92,8 @@ export function createTimelapsePlayer(dom: TimelapseDom, deps: TimelapseDeps): T
   };
 
   async function tick(): Promise<void> {
-    while (playing && !disposed) {
+    const token = ++loopToken;
+    while (playing && token === loopToken && !disposed) {
       // A fast tap could enter tick() before snapshots arrive. Bail instead of
       // dividing by zero and cycling NaN through the scrub handler.
       if (snapshots.length === 0) {
@@ -101,7 +104,8 @@ export function createTimelapsePlayer(dom: TimelapseDom, deps: TimelapseDeps): T
       const cur = Number(dom.scrubEl.value);
       const next = (cur + 1) % snapshots.length;
       dom.scrubEl.value = String(next);
-      dom.scrubEl.dispatchEvent(new Event('input'));
+      // Wait for the snapshot too, or a slow connection cancels every one.
+      await onScrub();
       await new Promise((r) => setTimeout(r, frameDelay));
     }
   }
