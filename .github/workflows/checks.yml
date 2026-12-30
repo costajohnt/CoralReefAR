@@ -128,6 +128,21 @@ jobs:
           # shellcheck disable=SC2086 # one argument per page
           node scripts/check-refs.mjs http://localhost:8787 / $pages
 
+      - name: Check that scripts are sent compressed and cached
+        run: |
+          script=$(curl -fsS http://localhost:8787/ | grep -o 'assets/[^"]*\.js' | head -n 1)
+          test -n "$script"
+          url="http://localhost:8787/$script"
+          headers=$(curl -fsS -o small.br -D - -H 'Accept-Encoding: br' "$url")
+          echo "$headers"
+          echo "$headers" | grep -i '^content-encoding: br'
+          echo "$headers" | grep -i '^content-type: .*javascript'
+          echo "$headers" | grep -i '^cache-control: .*immutable'
+          curl -fsS -o plain.js "$url"
+          test "$(wc -c < small.br)" -lt "$(wc -c < plain.js)"
+          # Pages have no hash in their names, so they must not be kept.
+          if curl -fsS -o /dev/null -D - http://localhost:8787/ar.html | grep -i immutable; then exit 1; fi
+
       - name: Server logs and cleanup
         if: always()
         run: |
