@@ -38,17 +38,21 @@ interface XR8Global {
     pipelineModule: () => unknown;
     updateCameraProjectionMatrix: (opts: unknown) => void;
   };
-  XrDevice: { isDeviceBrowserCompatible: () => boolean };
+  XrDevice: { isDeviceBrowserCompatible: (config: { allowedDevices: string }) => boolean };
   GlTextureRenderer: { pipelineModule: () => unknown };
   addCameraPipelineModules: (mods: unknown[]) => void;
   clearCameraPipelineModules: () => void;
-  run: (opts: { canvas: HTMLCanvasElement }) => void;
+  run: (opts: { canvas: HTMLCanvasElement; allowedDevices: string }) => void;
   stop: () => void;
 }
 
 declare global {
   interface Window { XR8?: XR8Global }
 }
+
+// XR8.XrConfig.device().MOBILE. The engine's default also lets headsets in, but
+// it cannot open their cameras; those visitors belong on quest.html.
+const ALLOWED_DEVICES = 'mobile';
 
 /**
  * Printed size of the marker (assets/pedestal/README.md asks for 150 to 200 mm
@@ -70,6 +74,26 @@ export function anchorPoseFromImage({ position: p, rotation: r, scale }: ImageEv
   );
 }
 
+/** The visitor refused something the engine needs. `message` is for them. */
+export class PermissionError extends Error {
+  constructor(permission: string) {
+    super(`This needs ${permission} access. Close this tab, open it again and allow it.`);
+    this.name = 'PermissionError';
+  }
+}
+
+/** The engine throws plain objects for refused permissions. */
+function engineError(e: unknown): Error {
+  const { type, permission } = (e ?? {}) as { type?: string; permission?: string };
+  if (type === 'permission') return new PermissionError(permission === 'camera' ? 'camera' : 'motion');
+  return e instanceof Error ? e : new Error(String(e));
+}
+
+/** What to tell the visitor when starting AR failed. */
+export function startFailureText(e: unknown): string {
+  return e instanceof PermissionError ? e.message : 'Could not start. Check camera permissions.';
+}
+
 export class EightWallProvider implements TrackingProvider {
   readonly name = 'eightwall' as const;
   private anchorFound: AnchorFoundHandler[] = [];
@@ -77,16 +101,16 @@ export class EightWallProvider implements TrackingProvider {
   private frameCbs: FrameHandler[] = [];
   private renderCbs: RenderHandler[] = [];
   private canvas?: HTMLCanvasElement;
-  // Settles start(): the camera is live, or the engine gave up.
-  private onCamera: ((error?: Error) => void) | null = null;
+  // Settles start(): the engine is running, or it gave up.
+  private onStarted: ((error?: Error) => void) | null = null;
 
   static isAvailable(): boolean {
     return typeof window !== 'undefined' && !!window.XR8;
   }
 
-  /** False on desktops, where the engine loads but refuses to open a camera. */
+  /** False on desktops and headsets, where the engine loads but refuses to open a camera. */
   static isSupported(): boolean {
-    return EightWallProvider.isAvailable() && window.XR8!.XrDevice.isDeviceBrowserCompatible();
+    return EightWallProvider.isAvailable() && window.XR8!.XrDevice.isDeviceBrowserCompatible({ allowedDevices: ALLOWED_DEVICES });
   }
 
   // The engine <script> tag is `async`, so XR8 may not have attached to window
@@ -144,14 +168,14 @@ export class EightWallProvider implements TrackingProvider {
         onStart: (size: CanvasSize) => this.fitCanvas(size),
         onCanvasSizeChange: (size: CanvasSize) => this.fitCanvas(size),
         onCameraStatusChange: ({ status }: { status: string }) => {
-          if (status === 'hasVideo') this.onCamera?.();
-          else if (status === 'failed') this.onCamera?.(new Error('camera unavailable'));
+          if (status === 'failed') this.onStarted?.(new Error('camera unavailable'));
         },
         onException: (error: unknown) => {
           console.error('8th Wall engine error', error);
-          this.onCamera?.(error instanceof Error ? error : new Error(String(error)));
+          this.onStarted?.(engineError(error));
         },
         onUpdate: ({ processCpuResult }: { processCpuResult: { reality?: Reality | null } }) => {
+          this.onStarted?.();
           const reality = processCpuResult.reality;
           if (!reality) return;
           const { position: p, rotation: r, intrinsics } = reality;
@@ -194,14 +218,15 @@ export class EightWallProvider implements TrackingProvider {
     if (!canvas) throw new Error('not initialized');
     // run() would neither open a camera nor report a failure.
     if (!EightWallProvider.isSupported()) throw new Error('8th Wall cannot run on this device');
-    // Resolve once the camera is live, so a denied permission reaches the app.
+    // Resolve on the first frame: the engine can still fail after it has the
+    // camera, and a refused permission must reach the app.
     await new Promise<void>((resolve, reject) => {
-      this.onCamera = (error) => {
-        this.onCamera = null;
+      this.onStarted = (error) => {
+        this.onStarted = null;
         if (error) reject(error);
         else resolve();
       };
-      window.XR8!.run({ canvas });
+      window.XR8!.run({ canvas, allowedDevices: ALLOWED_DEVICES });
     });
   }
 
