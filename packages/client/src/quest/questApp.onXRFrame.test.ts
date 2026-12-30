@@ -425,6 +425,31 @@ describe('QuestApp co-presence (#114)', () => {
     expect(internal.reefAnchor!.object3d.children).toHaveLength(anchorChildren);
   });
 
+  it('stops sending stale poses while the viewer is untracked but keeps expiring other visitors', async () => {
+    window.history.replaceState({}, '', '/quest.html?presence=1');
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const hand = makeRightHand();
+    const { internal } = await bootToInteractive(hand);
+    deliver(JSON.stringify({ type: 'hello', polypCount: 0, serverTime: 1, presence: true }));
+    deliver(visitorFrame);
+    internal.onXRFrame(makeFrame({ hand }));
+    const visitors = (internal as unknown as { visitors: { count(): number } }).visitors;
+    expect(visitors.count()).toBe(1);
+    expect(sent).toHaveLength(1);
+
+    // The anchor is still tracked. Re-sending the cached head pose would
+    // keep this headset's fish alive on every other client.
+    const lost = Object.assign(makeFrame({ hand }), { getViewerPose: () => null });
+    clock.mockReturnValue(3200);
+    internal.onXRFrame(lost);
+    expect(visitors.count()).toBe(0);
+    expect(sent).toHaveLength(1);
+
+    clock.mockReturnValue(3216);
+    internal.onXRFrame(makeFrame({ hand }));
+    expect(sent).toHaveLength(2);
+  });
+
   it('flag on: sends the reef-local head pose at most every 200 ms and draws visitors under the anchor', async () => {
     window.history.replaceState({}, '', '/quest.html?presence=1');
     const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
