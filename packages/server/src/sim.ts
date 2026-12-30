@@ -23,6 +23,15 @@ function guarded(name: string, body: () => void, onError: (err: unknown) => void
   }
 }
 
+/**
+ * Whether a job whose last run is stored as `last` should run at start. The
+ * workers are plain timers that begin again at every boot, so on a host that
+ * stops when idle a 24 h timer might never fire. A job that never ran is due.
+ */
+function isOverdue(last: number | null, now: number, intervalMs: number): boolean {
+  return last === null || now - last >= intervalMs;
+}
+
 export class SimWorker {
   private timer: NodeJS.Timeout | undefined;
   /** Called when a scheduled tick throws. Default logs; index.ts wires app.log. */
@@ -42,8 +51,13 @@ export class SimWorker {
     private readonly clock: () => number = Date.now,
   ) {}
 
+  /** Ticks once if `main` is overdue, then on every interval. */
   start(): void {
     if (this.timer) return;
+    guarded('sim_tick', () => {
+      const last = this.db.forRoom(MAIN_ROOM_ID).ecosystemUpdatedAt();
+      if (isOverdue(last, this.clock(), this.intervalMs)) this.tick();
+    }, this.onError);
     this.timer = setInterval(() => this.safeTick(), this.intervalMs);
     this.timer.unref?.();
   }
@@ -141,8 +155,13 @@ export class SnapshotWorker {
     private readonly retentionCount = 0,
   ) {}
 
+  /** Takes a snapshot if the newest of `main` is overdue, then one every interval. */
   start(): void {
     if (this.timer) return;
+    guarded('snapshot', () => {
+      const last = this.db.forRoom(MAIN_ROOM_ID).lastSnapshotAt();
+      if (isOverdue(last, Date.now(), this.intervalMs)) this.take();
+    }, this.onError);
     this.timer = setInterval(() => this.safeTake(), this.intervalMs);
     this.timer.unref?.();
   }

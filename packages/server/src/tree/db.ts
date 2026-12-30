@@ -40,6 +40,7 @@ export class TreeDb {
     countLiveChildren: Database.Statement;
     softDelete: Database.Statement;
     hasAny: Database.Statement;
+    hasRoot: Database.Statement;
     softDeleteAll: Database.Statement;
     countByDevice: Database.Statement;
     oldestByDevice: Database.Statement;
@@ -77,6 +78,9 @@ export class TreeDb {
       ),
       hasAny: this.db.prepare(
         'SELECT 1 FROM tree_polyps WHERE room_id = ? AND deleted = 0 LIMIT 1',
+      ),
+      hasRoot: this.db.prepare(
+        'SELECT 1 FROM tree_polyps WHERE room_id = ? AND parent_id IS NULL AND deleted = 0 LIMIT 1',
       ),
       softDeleteAll: this.db.prepare(
         'UPDATE tree_polyps SET deleted = 1 WHERE room_id = ? AND deleted = 0',
@@ -188,6 +192,10 @@ export class TreeDb {
 
   hasAnyLive(): boolean {
     return !!this.stmt.hasAny.get(this.roomId);
+  }
+
+  hasLiveRoot(): boolean {
+    return !!this.stmt.hasRoot.get(this.roomId);
   }
 
   private toPublic(row: DbRow): PublicTreePolyp {

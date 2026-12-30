@@ -8,7 +8,8 @@ day-2 tuning.
 
 Every protection ships **off by default in code** so local and hands-on testing
 isn't throttled. Production turns them on via `fly.toml`'s `[env]` block (or the
-container environment for a self-hosted deploy):
+container environment for a self-hosted deploy; `docker-compose.yml` sets the
+same limits):
 
 | Env var | Prod value | Effect |
 |---|---|---|
@@ -17,24 +18,31 @@ container environment for a self-hosted deploy):
 | `RATE_LIMIT_IP_MAX` | `50` | Backstop: successful plants per IP per window across all owner tokens and UAs (reef and tree buckets are separate), so one address cannot mint tokens to dodge `RATE_LIMIT_MAX`. `0` = off. |
 | `QUEST_RATE_LIMIT_MAX` | `0` | Opt-in looser bucket for `surface: "quest"` plants from a Quest Browser UA; both signals are client-supplied. `0` (code default) = same as `RATE_LIMIT_MAX`. |
 | `READ_RATE_LIMIT_PER_MIN` | `300` | Per-IP token bucket on every `GET /api/*` (reef, stats, snapshots, tree); a whole venue behind one NAT shares it. `0` = off. |
-| `TRUST_PROXY_HOPS` | `1` | Reverse-proxy hops whose `X-Forwarded-For` entry sets `req.ip`, which every rate limit keys on. Only private/loopback peers are trusted. `0` (code default) = socket address, header ignored. After a deploy, confirm the logged `remoteAddress` is the visitor's IP, not Fly's proxy. |
+| `TRUSTED_CLIENT_IP_HEADER` | `fly-client-ip` on Fly, otherwise unset | Header the proxy sets to the visitor's address, which every per-IP limit keys on. Fly needs it because its `X-Forwarded-For` ends with the app's own address, so counting hops would put every visitor in one bucket. Believed only from a private/loopback peer; a missing or malformed value falls back to `TRUST_PROXY_HOPS`. |
+| `TRUST_PROXY_HOPS` | `1` | Reverse-proxy hops whose `X-Forwarded-For` entry sets `req.ip`, the visitor's address when `TRUSTED_CLIENT_IP_HEADER` is unset (cloudflared, nginx). Only private/loopback peers are trusted. `0` (code default) = socket address, header ignored; behind a proxy that makes all visitors one client. The logged `remoteAddress` is `req.ip`, so behind cloudflared or nginx confirm after a deploy that it is the visitor's IP. On Fly it is the app's own address even when the limits are right. |
 | `UNDO_RATE_LIMIT_PER_MIN` | `10` (default) | Per-IP token bucket on the owner undo route (`POST /api/reef/polyp/:id/undo`). `0` = off. |
 | `READ_CACHE_TTL_MS` | `1000` | Coalesce read scans within this window. `0` = off. |
 | `WS_MAX_CLIENTS` | `1000` (default) | Max concurrent WebSocket connections per hub (reef + tree counted separately). `0` = unlimited. |
 | `WS_MAX_CLIENTS_PER_ROOM` | `250` (default: a quarter of `WS_MAX_CLIENTS`) | Most of those connections one room may hold. Not applied to `main`. `0` = no per-room cap. |
+| `WS_MAX_CLIENTS_PER_IP` | `50` (default) | Most of those connections one client address (an IPv4 address or an IPv6 /64) may hold, in any room, `main` included. Raise it for a venue where more visitors than that share one public address. `0` = off. |
 | `MAX_ROOMS` | `50` (default) | Most rooms that can exist, counting `main` and archived ones. |
 | `ROOM_MAX_POLYPS` | `5000` (default) | Live corals, and separately live tree pieces, per room; plants beyond it get `409 room_full`. Not applied to `main`. `0` = off. |
-| `METRICS_PER_ROOM` | unset (off) | `1` adds `reef_room_polyps` and `reef_room_ws_clients`, labelled by room slug, to `/metrics`. |
+| `METRICS_PER_ROOM` | unset (off) | `1` adds `reef_room_polyps` and `reef_room_ws_clients`, labelled by room slug, to `/metrics`. Rooms are unlisted, so the server refuses to start with this on and `METRICS_TOKEN` unset. |
 | `PRESENCE_ENABLED` | unset (off) | `1` turns on Quest co-presence (#114): headsets opened with `quest.html?presence=1` send their head pose over `/ws` (5 Hz, reef-local, anonymous per-connection id) and see each other as clownfish, and `playground.html?presence=1` (interactive or gallery) shows them around the reef without sending anything about its own viewer. A pose is erased from memory 2 s after its last update. Memory only, never written to SQLite. Off until validated on headsets. |
 | `PRESENCE_MAX_VISITORS` | `16` | Most other visitors one client is sent per presence frame (newest first). |
+| `SIM_INTERVAL_MS` | `3600000` (1h, default) | How often the ecosystem steps. From `1000` to `2147483647`. If the last tick is older than this at boot, one runs right away. |
+| `SNAPSHOT_INTERVAL_MS` | `86400000` (24h, default) | How often `main` is snapshotted for the timelapse. Same range and boot catch-up, so a machine that is often stopped still gets about one a day. |
 | `SIM_RETENTION_MS` | `2592000000` (30d, default) | Prune sim decorations older than this. `0` = keep all. |
 | `SNAPSHOT_RETENTION_COUNT` | `90` (default) | Keep the N most recent daily snapshots. `0` = keep all. |
-| `ADMIN_TOKEN` | secret | Gates the reef admin routes and (when set) the destructive tree reset/delete. |
+| `ADMIN_TOKEN` | secret | Gates the reef admin routes and (when set) the destructive tree reset/delete. **Required in production**: with `NODE_ENV=production` the server refuses to start if it is empty, the `.env.example` placeholder, or shorter than 32 characters. Generate one with `openssl rand -hex 32`. |
 | `OWNER_HASH_SECRET` | secret (optional) | HMAC key for the stored "my polyps" owner hash. Unset = salted SHA-256 (the client token is already a hash of a 256-bit random ID). Changing it later orphans existing ownership (highlights stop; nothing breaks). |
 | `METRICS_TOKEN` | secret (optional) | When set, `GET /metrics` requires `Authorization: Bearer <token>`. |
-| `CORS_ORIGINS` | the deployed origin | Comma-separated allowlist. **Required in production**: with `NODE_ENV=production` the server refuses to start if this is `*` or unset (fail-closed). `*` stays the convenient default in dev/test. |
+| `CORS_ORIGINS` | the deployed origin | Comma-separated allowlist. **Required in production**: with `NODE_ENV=production` the server refuses to start if this is `*` or unset (fail-closed). `*` stays the convenient default in dev/test. With explicit origins, WebSocket upgrades from any other site are refused with `403`; same-origin pages are always allowed. |
 
 Set the secrets out of band: `fly secrets set ADMIN_TOKEN=... METRICS_TOKEN=... CORS_ORIGINS=...`.
+
+A numeric setting that isn't a whole number in its range stops the server at
+boot with an error naming the variable (`numericSettings.ts` has the ranges).
 
 ## Watching the rate limiter
 

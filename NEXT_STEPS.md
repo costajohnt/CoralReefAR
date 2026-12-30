@@ -163,6 +163,7 @@ docker run -d --name reef-server --restart unless-stopped \
   -v /opt/coralreefar/data:/data \
   -e NODE_ENV=production -e PORT=8787 -e DB_PATH=/data/reef.db \
   -e ADMIN_TOKEN=\$ADMIN_TOKEN \
+  -e CORS_ORIGINS=https://reef.home.local -e TRUST_PROXY_HOPS=1 \
   ghcr.io/costajohnt/coralreefar:latest
 sleep 3
 docker ps --filter name=reef-server
@@ -178,7 +179,9 @@ curl -sk https://reef.home.local/healthz    # expect {"ok":true,...}
 If the container crash-loops (`docker ps` shows `Restarting`), pull
 logs and diagnose. Most likely culprits: a dep bump that broke the
 Fastify plugin load order (the boot smoke test in CI should catch
-these now, but it's possible to regress), or a missing env var.
+these now, but it's possible to regress), or a missing env var. In
+production the server refuses to start with an `ADMIN_TOKEN` under 32
+characters or a missing `CORS_ORIGINS`; the log names the variable.
 
 **Get into the container for debugging:**
 
@@ -221,9 +224,8 @@ The Fly app is provisioned but blocked on billing:
   boots. Decided to defer — Beelink/Proxmox is simpler for testing.
 
 `.github/workflows/fly-deploy.yml` is gated to `workflow_dispatch` only
-while paused, so main-pushes don't paint the repo red on every merge.
-To resume auto-deploy after billing is resolved, add back the
-`push: branches: [main]` trigger. Nothing else to clean up.
+and takes the released version to deploy. After billing is resolved, run
+it with that version. Nothing else to clean up.
 
 ## AR tracker
 
@@ -663,29 +665,21 @@ connection (most of it engine-binary download on first use).
 **Context.** The Fly.io workflow was provisioned but never boots
 because Fly trial orgs require a credit card before any VM runs.
 You decided Beelink was simpler for testing, and
-`.github/workflows/fly-deploy.yml` is currently gated to
-`workflow_dispatch` only so main pushes don't fail red every merge.
+`.github/workflows/fly-deploy.yml` runs only when started by hand.
 
 **Why you might care later.** If the Beelink ever goes down (power
 outage, ISP, hardware failure), Fly is your hot standby. It's
-region-redundant, TLS-terminated, and the deploy workflow will push
-`:latest` automatically once re-enabled.
+region-redundant, TLS-terminated, and the deploy workflow puts any
+released version on it.
 
 **Exactly how to resume:**
 
 1. Add a credit card at
    <https://fly.io/dashboard/john-costa-307/billing>.
-2. Edit `.github/workflows/fly-deploy.yml` and restore the
-   `push: branches: [main]` trigger that was removed in PR #31:
-   ```yaml
-   on:
-     push:
-       branches: [main]
-     workflow_dispatch:
-   ```
-3. Push. Next merge to main will trigger `flyctl deploy` against
-   the existing `coralreefar` app.
-4. Point DNS at Fly (or not — keep Beelink as primary and Fly as
+2. Run the `Fly deploy` workflow (Actions → Fly deploy → Run workflow)
+   with the released version, for example `0.7.0`. It runs
+   `flyctl deploy` against the existing `coralreefar` app.
+3. Point DNS at Fly (or not — keep Beelink as primary and Fly as
    disaster recovery).
 
 Until then, the infra sits dormant. No cost while not running.

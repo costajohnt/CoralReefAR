@@ -294,3 +294,61 @@ test('sim/snapshot: start() is idempotent (audit L2)', () => {
   assert.equal((snap as unknown as { timer: unknown }).timer, t);
   snap.stop();
 });
+
+// --- Catch-up on start (#236) ------------------------------------------------
+
+const HOUR = 3_600_000;
+
+/** Starts a worker and stops it again: its timer never fires, only the catch-up can run. */
+function startOnce(worker: SimWorker | SnapshotWorker): void {
+  worker.start();
+  worker.stop();
+}
+
+function snapshotTakenAt(db: ReefDb, takenAt: number): void {
+  const id = db.insertSnapshot(0, '{"polyps":[],"sim":[]}');
+  db.db.prepare('UPDATE snapshots SET taken_at = ? WHERE id = ?').run(takenAt, id);
+}
+
+test('sim: start() ticks once when the last tick is older than the interval', () => {
+  const db = freshDb();
+  let now = Date.now();
+  const start = () => startOnce(new SimWorker(db, new Hub(), HOUR, 0, () => 0.99, () => now));
+  const firstTick = now;
+  start();
+  assert.equal(db.getEcosystem()?.computedAt, firstTick, 'a reef that never ticked is overdue');
+  now += HOUR - 1;
+  start();
+  assert.equal(db.getEcosystem()?.computedAt, firstTick, 'a quick restart adds no tick');
+  now += 1;
+  start();
+  assert.equal(db.getEcosystem()?.computedAt, now);
+});
+
+test('snapshot: start() takes one when main has none, or its newest is older than the interval', () => {
+  const db = freshDb();
+  const start = () => startOnce(new SnapshotWorker(db, DAY));
+  start();
+  assert.equal(db.listSnapshots().length, 1, 'no snapshot yet');
+  start();
+  assert.equal(db.listSnapshots().length, 1, 'a restart the same day adds none');
+
+  const old = freshDb();
+  snapshotTakenAt(old, Date.now() - 3 * DAY);
+  snapshotTakenAt(old, Date.now() - 2 * DAY);
+  startOnce(new SnapshotWorker(old, DAY));
+  assert.equal(old.listSnapshots().length, 3, 'one catch-up, however many were missed');
+});
+
+test('workers: a failing catch-up is reported and the timer still starts', () => {
+  const db = freshDb();
+  db.db.pragma('query_only = 1');
+  for (const worker of [new SimWorker(db, new Hub(), HOUR), new SnapshotWorker(db, DAY)]) {
+    const errors: unknown[] = [];
+    worker.onError = (e) => errors.push(e);
+    worker.start();
+    assert.equal(errors.length, 1);
+    assert.ok((worker as unknown as { timer: unknown }).timer);
+    worker.stop();
+  }
+});

@@ -1,4 +1,6 @@
+import { assertProductionAdminTokenSafe } from './adminToken.js';
 import { assertProductionCorsSafe } from './cors.js';
+import { assertNumericSettings } from './numericSettings.js';
 
 export const config = {
   port: Number(process.env.PORT ?? 8787),
@@ -42,6 +44,8 @@ export const config = {
   // posture). Set e.g. 1000 in production. Staleness is bounded by this value;
   // WS keeps connected clients live regardless.
   readCacheTtlMs: Number(process.env.READ_CACHE_TTL_MS ?? 0),
+  // How often the sim ticks and a snapshot is taken. Each also runs at boot if
+  // its last run is older than this (see sim.ts).
   simIntervalMs: Number(process.env.SIM_INTERVAL_MS ?? 3_600_000),
   snapshotIntervalMs: Number(process.env.SNAPSHOT_INTERVAL_MS ?? 86_400_000),
   // Sim deltas (barnacle/algae/weather decorations) older than this are pruned
@@ -63,13 +67,18 @@ export const config = {
   wsMaxClientsPerRoom: Number(
     process.env.WS_MAX_CLIENTS_PER_ROOM ?? Math.ceil(Number(process.env.WS_MAX_CLIENTS ?? 1000) / 4),
   ),
+  // Most of those connections one client address may hold (an IPv4 address or
+  // an IPv6 /64), in any room, so one machine can't lock everyone else out.
+  // 0 = off. A venue whose visitors all share one public address needs this
+  // above its busiest moment.
+  wsMaxClientsPerIp: Number(process.env.WS_MAX_CLIENTS_PER_IP ?? 50),
   // Rooms (#113). MAX_ROOMS counts every room, archived ones and `main`
   // included. ROOM_MAX_POLYPS caps live reef polyps and, separately, live tree
   // pieces in each room except `main`, which stays uncapped. 0 = no cap.
   maxRooms: Number(process.env.MAX_ROOMS ?? 50),
   roomMaxPolyps: Number(process.env.ROOM_MAX_POLYPS ?? 5000),
   // Adds reef_room_* gauges labelled by slug to /metrics. Off by default to
-  // keep label cardinality down.
+  // keep label cardinality down. Needs METRICS_TOKEN (checked below).
   metricsPerRoom: process.env.METRICS_PER_ROOM === '1',
   // Quest co-presence (#114): relay anonymous head poses between headsets over
   // /ws. Off unless PRESENCE_ENABLED=1 (awaiting headset validation). Memory
@@ -86,10 +95,15 @@ export const config = {
       ? undefined
       : Number(process.env.TREE_ROOT_SEED),
   // Number of reverse proxies in front of the server whose X-Forwarded-For
-  // entry is trusted for req.ip (rate limits key on it). 0 = use the socket
-  // address and ignore the header (local dev). 1 = behind Fly's proxy or a
-  // cloudflared tunnel. See proxyTrust.ts for why this is not `trustProxy: true`.
+  // entry is trusted for req.ip (the visitor's address unless
+  // trustedClientIpHeader supplies one; rate limits key on it). 0 = use the
+  // socket address and ignore the header (local dev). 1 = behind a cloudflared
+  // tunnel or nginx. See proxyTrust.ts for why this is not `trustProxy: true`.
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 0),
+  // Header in which the proxy reports the visitor's address, for a proxy whose
+  // X-Forwarded-For can't be counted by hops: `fly-client-ip` on Fly. Believed
+  // only from a private peer. Empty = off. See clientAddress.ts.
+  trustedClientIpHeader: (process.env.TRUSTED_CLIENT_IP_HEADER ?? '').trim().toLowerCase(),
   corsOrigins: (process.env.CORS_ORIGINS ?? '*').split(',').map((s) => s.trim()),
   // Absolute path to the built Vite client bundle. When set, the server
   // serves the static files and SPA index fallbacks. Leave unset in dev so
@@ -97,96 +111,25 @@ export const config = {
   clientDistDir: process.env.CLIENT_DIST_DIR,
 };
 
-// Fail loud on a malformed SIM_RETENTION_MS rather than silently coercing to
-// NaN, which would disable pruning and quietly re-introduce the unbounded
-// sim_state growth this knob exists to prevent.
-if (!Number.isFinite(config.simRetentionMs) || config.simRetentionMs < 0) {
+// Every number above, against the ranges in numericSettings.ts.
+assertNumericSettings(config, process.env);
+
+// A name no request can carry would silently leave every visitor on the
+// fallback address, which on Fly means one shared rate-limit bucket.
+if (!/^[a-z0-9-]*$/.test(config.trustedClientIpHeader)) {
   throw new Error(
-    `SIM_RETENTION_MS must be a non-negative number of milliseconds (0 disables pruning), ` +
-      `got ${JSON.stringify(process.env.SIM_RETENTION_MS)}`,
+    `TRUSTED_CLIENT_IP_HEADER must be a single header name such as fly-client-ip (empty = off), ` +
+      `got ${JSON.stringify(process.env.TRUSTED_CLIENT_IP_HEADER)}`,
   );
 }
 
-// Rate-limit knobs: a typo like RATE_LIMIT_MAX=1x used to coerce to NaN, which
-// fails every `> 0` check and silently turns the limit off.
-if (!Number.isInteger(config.rateLimitWindowMs) || config.rateLimitWindowMs <= 0) {
-  throw new Error(
-    `RATE_LIMIT_WINDOW_MS must be a positive integer number of milliseconds, ` +
-      `got ${JSON.stringify(process.env.RATE_LIMIT_WINDOW_MS)}`,
-  );
+// Rooms are unlisted, and an open /metrics with per-room gauges would list every
+// one of their slugs.
+if (config.metricsPerRoom && !config.metricsToken) {
+  throw new Error('METRICS_PER_ROOM=1 needs METRICS_TOKEN: it puts every unlisted room name on /metrics.');
 }
 
-if (!Number.isInteger(config.wsMaxClients) || config.wsMaxClients < 0) {
-  throw new Error(
-    `WS_MAX_CLIENTS must be a non-negative integer (0 = unlimited), ` +
-      `got ${JSON.stringify(process.env.WS_MAX_CLIENTS)}`,
-  );
-}
-
-for (const [name, value] of [
-  ['RATE_LIMIT_MAX', config.rateLimitMax],
-  ['RATE_LIMIT_IP_MAX', config.rateLimitIpMax],
-  ['QUEST_RATE_LIMIT_MAX', config.questRateLimitMax],
-  ['READ_RATE_LIMIT_PER_MIN', config.readRateLimitPerMin],
-  ['WS_MAX_CLIENTS_PER_ROOM', config.wsMaxClientsPerRoom],
-  ['ROOM_MAX_POLYPS', config.roomMaxPolyps],
-  ['PRESENCE_MAX_VISITORS', config.presenceMaxVisitors],
-] as const) {
-  if (!Number.isInteger(value) || value < 0) {
-    throw new Error(
-      `${name} must be a non-negative integer (0 = off), got ${JSON.stringify(process.env[name])}`,
-    );
-  }
-}
-
-if (!Number.isInteger(config.maxRooms) || config.maxRooms < 1) {
-  throw new Error(`MAX_ROOMS must be a positive integer, got ${JSON.stringify(process.env.MAX_ROOMS)}`);
-}
-
-if (!Number.isInteger(config.snapshotRetentionCount) || config.snapshotRetentionCount < 0) {
-  throw new Error(
-    `SNAPSHOT_RETENTION_COUNT must be a non-negative integer (0 keeps all), ` +
-      `got ${JSON.stringify(process.env.SNAPSHOT_RETENTION_COUNT)}`,
-  );
-}
-
-if (!Number.isFinite(config.readCacheTtlMs) || config.readCacheTtlMs < 0) {
-  throw new Error(
-    `READ_CACHE_TTL_MS must be a non-negative number of milliseconds (0 disables), ` +
-      `got ${JSON.stringify(process.env.READ_CACHE_TTL_MS)}`,
-  );
-}
-
-if (!Number.isInteger(config.undoRateLimitPerMin) || config.undoRateLimitPerMin < 0) {
-  throw new Error(
-    `UNDO_RATE_LIMIT_PER_MIN must be a non-negative integer (0 = off), ` +
-      `got ${JSON.stringify(process.env.UNDO_RATE_LIMIT_PER_MIN)}`,
-  );
-}
-
-if (!Number.isInteger(config.trustProxyHops) || config.trustProxyHops < 0) {
-  throw new Error(
-    `TRUST_PROXY_HOPS must be a non-negative integer (0 = no proxy), ` +
-      `got ${JSON.stringify(process.env.TRUST_PROXY_HOPS)}`,
-  );
-}
-
-// Fail loud on a malformed TREE_ROOT_SEED rather than seeding with NaN or an
-// out-of-range value. mulberry32 does `(seed | 0) >>> 0`, so an integer outside
-// [0, 2^32) is silently truncated to a different effective seed — which would
-// break the "the logged seed reproduces the root" invariant this knob exists
-// for. Bound it to the same domain the random path uses (0..0xffffffff).
-if (
-  config.treeRootSeed !== undefined &&
-  (!Number.isInteger(config.treeRootSeed) ||
-    config.treeRootSeed < 0 ||
-    config.treeRootSeed > 0xffffffff)
-) {
-  throw new Error(
-    `TREE_ROOT_SEED must be an integer in [0, 4294967295] when set (unset = random root), ` +
-      `got ${JSON.stringify(process.env.TREE_ROOT_SEED)}`,
-  );
-}
+assertProductionAdminTokenSafe(config.adminToken, process.env.NODE_ENV);
 
 // Fail closed on CORS in production: refuse to start if origins are wide-open
 // or unset. Testing keeps the convenient `*` default.

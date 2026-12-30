@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { clientIp, clientKey } from './clientAddress.js';
 import { config } from './config.js';
 import { counters } from './metrics-registry.js';
 
@@ -71,45 +72,45 @@ export function installSecurityHeaders(app: FastifyInstance): void {
 }
 
 /**
- * Simple per-IP token bucket on a route. Keeps a map of IP → { tokens, last }.
+ * Simple per-IP token bucket on a route. Keeps a map of client → { tokens, last },
+ * where the client is clientKey(ip): an IPv4 address or an IPv6 /64.
  * Deliberately in-memory and per-process: the installation is single-box, and
  * we'd rather drop requests under abuse than add a Redis dependency.
  *
- * The map is bounded: a varied-IP attack (or legitimate traffic surge) can't
- * balloon it unbounded. When the cap is hit, stale entries (fully refilled
- * back to budget) are dropped — they'd recreate the identical state on their
- * next call anyway. If the GC sweep doesn't free space, the map is cleared
- * wholesale, which briefly resets rate-limit state but never OOMs.
+ * The map is bounded, so a varied-IP attack (or legitimate traffic surge) can't
+ * balloon it. It stays in least-recently-seen order, and when it is full a new
+ * client replaces the oldest record. Only that client's budget is reset.
  */
-const MAX_IPS = 5000;
-const GC_STALENESS_FACTOR = 2;
+const MAX_CLIENTS = 5000;
 
-export function perIpRateLimit(opts: { tokensPerInterval: number; intervalMs: number }) {
+export function perIpRateLimit(opts: {
+  tokensPerInterval: number;
+  intervalMs: number;
+  /** Injectable clock so refill is exact in tests. */
+  now?: () => number;
+}) {
   const state = new Map<string, { tokens: number; last: number }>();
-  const { tokensPerInterval, intervalMs } = opts;
+  const { tokensPerInterval, intervalMs, now: clock = () => Date.now() } = opts;
 
   return (ip: string): { ok: boolean; retryAfterMs: number } => {
-    const now = Date.now();
+    const now = clock();
+    const key = clientKey(ip);
+    const rec = state.get(key) ?? { tokens: tokensPerInterval, last: now };
 
-    if (state.size >= MAX_IPS) {
-      const stale = now - intervalMs * GC_STALENESS_FACTOR;
-      for (const [k, v] of state) {
-        if (v.last < stale) state.delete(k);
-      }
-      if (state.size >= MAX_IPS) state.clear();
-    }
+    // A Map iterates in insertion order, so re-inserting on every use keeps the
+    // least recently seen client first.
+    state.delete(key);
+    if (state.size >= MAX_CLIENTS) state.delete(state.keys().next().value!);
+    state.set(key, rec);
 
-    const rec = state.get(ip) ?? { tokens: tokensPerInterval, last: now };
     const elapsed = now - rec.last;
     const refill = (elapsed / intervalMs) * tokensPerInterval;
     rec.tokens = Math.min(tokensPerInterval, rec.tokens + refill);
     rec.last = now;
     if (rec.tokens >= 1) {
       rec.tokens -= 1;
-      state.set(ip, rec);
       return { ok: true, retryAfterMs: 0 };
     }
-    state.set(ip, rec);
     const needed = 1 - rec.tokens;
     const retryAfterMs = (needed / tokensPerInterval) * intervalMs;
     return { ok: false, retryAfterMs };
@@ -133,7 +134,7 @@ export function installReadRateLimit(app: FastifyInstance): void {
     // probing under /api/ still draws from the bucket.
     const route = req.routeOptions.url ?? req.url;
     if ((req.method !== 'GET' && req.method !== 'HEAD') || !route.startsWith('/api/')) return;
-    const check = limit(req.ip || 'unknown');
+    const check = limit(clientIp(req));
     if (check.ok) return;
     counters.inc('rate_limited');
     reply.header('Retry-After', Math.ceil(check.retryAfterMs / 1000));
@@ -167,10 +168,10 @@ export function writeIpBackstop(): ((ip: string) => { ok: boolean; retryAfterMs:
  * callers MUST treat the result as read-only — mutating it corrupts the cached
  * value for every subsequent request until the TTL expires.
  */
-export function ttlCache<T>(produce: () => T, ttlMs: number): () => T {
+export function ttlCache<T>(produce: () => T, ttlMs: number, clock: () => number = () => Date.now()): () => T {
   let cached: { value: T; at: number } | null = null;
   return () => {
-    const now = Date.now();
+    const now = clock();
     if (cached && now - cached.at < ttlMs) return cached.value;
     const value = produce();
     cached = { value, at: now };
