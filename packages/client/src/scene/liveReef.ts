@@ -60,6 +60,7 @@ export class LiveReef {
       },
       reconcile: (state, first) => this.reconcile(state, first),
       apply: (msg) => this.apply(msg),
+      onHello: () => this.planted.clear(),
       canRetry: (err) => !(err instanceof RoomError),
       onFailed: (err, loaded) => {
         if (loaded) console.warn('could not refresh the reef; will retry', err);
@@ -72,7 +73,7 @@ export class LiveReef {
     });
   }
 
-  /** Connect and load. Rejects if the first attempt fails. */
+  /** Connect and load. Rejects if the first attempt fails with nothing shown. */
   start(): Promise<void> {
     const loading = this.sync.load();
     this.socket.connect();
@@ -153,7 +154,13 @@ export class LiveReef {
 
   private show(polyp: PublicPolyp, sim: SimDelta[], arrived: boolean): void {
     if (this.stopped || this.reef.hasPolyp(polyp.id)) return;
-    this.reef.addPolyp(polyp, arrived);
+    try {
+      this.reef.addPolyp(polyp, arrived);
+    } catch (err) {
+      // Such as a species newer than this page. The other corals still show.
+      console.error(`could not build coral ${polyp.id}`, err);
+      return;
+    }
     this.reef.setSim(polyp.id, sim);
     const node = this.reef.node(polyp.id);
     if (node) this.opts.onAdded?.(polyp, node, arrived);

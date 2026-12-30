@@ -5,13 +5,16 @@
  * client was away, is lost, so the whole state is fetched again and reconciled,
  * unless the hello carries the version of the state already loaded. Messages
  * that arrive while a fetch or a reconcile is running are held, then applied in
- * order on top of the result.
+ * order on top of the result. A hello empties that list: the state this ends up
+ * with is at least as new as the hello, so older messages could only undo it.
  */
 export interface ResyncDeps<S extends { version?: string }, M> {
   fetch(): Promise<S>;
   /** Make the local copy match `state`. `first` is true until one succeeds. */
   reconcile(state: S, first: boolean): void | Promise<void>;
   apply(msg: M): void;
+  /** A new connection greeted us during a load. Forget local changes too. */
+  onHello?(): void;
   /** False for errors a retry cannot fix, such as a room that doesn't exist. */
   canRetry?(err: unknown): boolean;
   /** Every failed attempt. `loaded` is false while there is nothing to show. */
@@ -34,8 +37,8 @@ export class Resync<S extends { version?: string }, M> {
   constructor(private readonly deps: ResyncDeps<S, M>) {}
 
   /**
-   * Load the state. Rejects if this attempt fails, and then keeps retrying in
-   * the background. Calls during a load join it.
+   * Load the state. Rejects if this attempt fails with nothing loaded yet.
+   * Failures are retried in the background. Calls during a load join it.
    */
   load(): Promise<void> {
     this.running ??= this.run().finally(() => { this.running = null; });
@@ -49,6 +52,8 @@ export class Resync<S extends { version?: string }, M> {
       // The fetch may have been answered before this connection opened.
       this.again = true;
       this.version = version;
+      this.held = [];
+      this.deps.onHello?.();
       return;
     }
     if (this.loaded && version !== undefined && version === this.version) return;
@@ -76,13 +81,15 @@ export class Resync<S extends { version?: string }, M> {
         this.again = false;
         const state = await this.deps.fetch();
         if (this.stopped) return;
+        // Out of date already. Don't build it, unless there is nothing to show.
+        if (this.loaded && this.again && !this.matches(state)) continue;
         await this.deps.reconcile(state, !this.loaded);
         if (this.stopped) return;
         this.loaded = true;
         // `again` was set by a hello that came in meanwhile. If it carried the
         // version we just loaded, nothing happened in between.
-        if (this.again && state.version !== undefined && state.version === this.version) this.again = false;
-        this.version = state.version;
+        if (this.again && this.matches(state)) this.again = false;
+        if (!this.again) this.version = state.version;
       } while (this.again);
       this.failures = 0;
     } catch (err) {
@@ -92,11 +99,23 @@ export class Resync<S extends { version?: string }, M> {
         this.retry = setTimeout(() => { this.load().catch(() => undefined); }, delay);
       }
       this.deps.onFailed(err, this.loaded);
-      throw err;
+      if (!this.loaded) throw err;
     } finally {
       const held: M[] = this.held ?? [];
       this.held = null;
-      if (!this.stopped) for (const msg of held) this.deps.apply(msg);
+      for (const msg of held) {
+        if (this.stopped) break;
+        try {
+          this.deps.apply(msg);
+        } catch (err) {
+          console.error('could not apply a live change', msg, err);
+        }
+      }
     }
+  }
+
+  /** `state` is what the server had when it sent the latest hello. */
+  private matches(state: S): boolean {
+    return state.version !== undefined && state.version === this.version;
   }
 }
