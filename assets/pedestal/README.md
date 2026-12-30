@@ -29,12 +29,10 @@ A good pedestal marker is:
 1. Produce your artwork (Figma, Inkscape, Illustrator, a photograph of a
    reef, whatever). Export PNG at ≥2048×2048.
 2. Commit it to `assets/pedestal/` (or private bin) as `marker.png`.
-3. Feed it to 8th Wall's image-target preprocessing via the desktop
-   app in
-   [github.com/8thwall/8thwall/apps/](https://github.com/8thwall/8thwall)
-   (the hosted dashboard is retired as of Feb 28, 2026). The physical
-   print is what matters — the app doesn't ship the marker image
-   itself in production.
+3. Compile it with `npx @8thwall/image-target-cli@latest`: type 1 (flat), the
+   default crop, and `pedestal` as the target name. Replace the files in
+   `packages/client/public/image-targets/` with its output, then build and
+   deploy the client.
 4. Print matte on heavyweight paper, mount to the pedestal top.
 
 ## Testing this placeholder

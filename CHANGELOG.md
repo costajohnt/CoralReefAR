@@ -8,6 +8,53 @@ never published) and stays at `0.1.0` on purpose. See CONTRIBUTING for why.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-30
+
+The first release since April. The phone AR, tree and Quest pages have not been
+checked on real devices yet; `NEXT_STEPS.md` lists what to try.
+
+### Before you upgrade
+
+- In production the server refuses to start unless `ADMIN_TOKEN` is at least 32 characters and `CORS_ORIGINS` names your site. Generate a token with `openssl rand -hex 32`.
+- `docker-compose.yml` now turns on limits: 1 coral per visitor per hour, 50 plants per IP address per hour, 300 reads per address per minute and 50 live connections per address. Raise them in `.env` for a venue where everyone shares one address.
+- Behind a proxy, set `TRUST_PROXY_HOPS` or `TRUSTED_CLIENT_IP_HEADER`. Otherwise all visitors count as one address.
+- The server now runs as an unprivileged user on Node 22. It takes ownership of the data volume at start.
+- A numeric setting that isn't a whole number in its range stops the server at start with an error that names it.
+- Back up `reef.db` first. New migrations run at the first start.
+
+### Fixed in this release's audit
+
+- **Phone AR works with the current 8th Wall engine (#219).** It used to stop at start. The reef now follows the camera and the marker, is sized from the printed marker, and draws over the engine's own camera feed.
+- **Corals show their outer faces (#220).** Encrusting coral was invisible from above, and three other shapes showed only their inside.
+- **Quest corals have light (#221)**, so they show their colours and bleaching instead of flat grey. "Enter MR" works again after a dismissed prompt, a failed start or an early exit, and the reef can be placed again in a second session (#225). A large reef loads over several frames instead of freezing the view (#237).
+- **Pages catch up after a lost connection (#224).** Corals and tree pieces planted or removed while a phone slept or the server restarted now appear without a reload, a failed first load is tried again, and a full server is no longer asked again every second.
+- **Barnacles and algae stop piling up (#226).** Each coral carries a limited number, on the server and on screen.
+- **Planting on the phone (#227).** Taps out of range show a hint, taps while a coral is being saved are ignored, and only the server decides when you may plant again.
+- **Tree (#228).** One tap no longer counts twice, a failed reload after Clear is reported, sea creatures swim head first, and your own piece and undo show at once. A preview goes away when someone else takes its spot.
+- **Timelapse and gallery (#229, #230).** Playback waits for each snapshot, Pause then Play no longer speeds it up, resizing can't break a recording, and the ring around a new coral stays visible.
+- **Workers catch up (#236).** The hourly growth step and the daily snapshot run at start when they are overdue, so a machine that sleeps still records its timelapse.
+
+### Security and limits
+
+- Per-address limits use each visitor's own address on Fly instead of one shared bucket (#231), count an IPv6 /64 as one visitor, and drop the oldest entry when full instead of forgetting everyone (#232).
+- WebSockets are limited per address (`WS_MAX_CLIENTS_PER_IP`), refused from sites outside `CORS_ORIGINS`, and closed when a client stops reading (#233).
+- Per-room metrics need `METRICS_TOKEN` (#234). Unexpected errors no longer send internal text to visitors, and a second tree root gets a `409` (#235).
+- `?api=` accepts only local servers on a deployed site, so a shared link can't send a visitor's requests elsewhere (#230).
+
+### Faster
+
+- The server sends the pages and scripts compressed, and the browser keeps hashed files for a year (#238). The scripts for the phone page went from 807 KB to 173 KB, with Brotli.
+- Larger API answers, such as a full reef, are sent with gzip (#238).
+- Phones no longer draw the tree scene a second time every frame for a subtle see-through effect, and they skip the bloom and orbit code they don't use (#238).
+
+### Changed
+
+- The phone, playground and Quest pages share one live reef (#239), both tree pages share one session and all pages share one picker (#240), and the Quest page is split into smaller parts (#241).
+- Nothing is published unless every check passes on that exact commit: pull requests, Pages and releases run the same checks (#223), and Fly deploys take one released version (#244).
+- `docker-compose.yml` and `fly.toml` name a released version instead of `latest` (#222).
+- The runtime image no longer contains pnpm or build tools. pnpm is 10.34, named once in `package.json` (#246).
+- The install guide and runbook match the code, and the notes about the retired first server are gone (#245).
+
 ### Added
 
 - **Markerless phone AR on Android Chrome, behind a flag (#116).** `?tracker=webxr` starts a WebXR `immersive-ar` session with hit-test instead of the 8th Wall marker path: a ring marks the detected surface, a tap places the reef there, and the reef then follows an `XRAnchor` for drift correction (or keeps the tap-time pose where anchors are unsupported). Status text says when no surface has been found yet. Devices without WebXR or hit-test fall back to the marker path, and without the param `navigator.xr` is never read. Pending a check on a real Android phone.

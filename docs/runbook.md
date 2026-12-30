@@ -13,7 +13,7 @@ same limits):
 
 | Env var | Prod value | Effect |
 |---|---|---|
-| `RATE_LIMIT_WINDOW_MS` | `3600000` (1h) | Sliding window for the per-device write limit. |
+| `RATE_LIMIT_WINDOW_MS` | `3600000` (1h) | Sliding window for the write limits. |
 | `RATE_LIMIT_MAX` | `1` | Reef polyps per visitor (owner token) per window. While set, plants without the owner header are rejected with `400 owner_required` (every shipped client sends one). Tree plants have no owner token and use only the IP backstop. `0` = off. |
 | `RATE_LIMIT_IP_MAX` | `50` | Backstop: successful plants per IP per window across all owner tokens and UAs (reef and tree buckets are separate), so one address cannot mint tokens to dodge `RATE_LIMIT_MAX`. `0` = off. |
 | `QUEST_RATE_LIMIT_MAX` | `0` | Opt-in looser bucket for `surface: "quest"` plants from a Quest Browser UA; both signals are client-supplied. `0` (code default) = same as `RATE_LIMIT_MAX`. |
@@ -67,11 +67,13 @@ point, not a measured one.
 
 ## Known limitations (accepted for the installation context)
 
-- The device key is `sha256(user-agent, ip, rotating-salt)`. A motivated
-  attacker with a VPN and a second device bypasses the per-device write limit.
+- The write limit counts per owner token, which a browser makes up itself. The
+  limit per IP address is what stops someone who keeps making new ones, and a
+  VPN gets around that.
   Acceptable for a gallery/installation; for public-internet scale, add a
   CAPTCHA or proof-of-work in front of writes.
-- The per-window salt is reconstructible (HMAC of a per-process secret), and
+- Requests without an owner token are counted by a hash of browser and address.
+  Its per-window salt is reconstructible (HMAC of a per-process secret), and
   the limiter counts a device under both the current and previous window's
   hash, so crossing a window boundary no longer resets the count.
 
@@ -236,10 +238,10 @@ fly storage create -a coralreefar -n coralreefar-backups
 fly secrets list -a coralreefar
 
 # 3. Restart onto the new secrets if `fly storage create` didn't already.
-fly deploy --image ghcr.io/costajohnt/coralreefar:latest -a coralreefar
+fly deploy --image ghcr.io/costajohnt/coralreefar:0.7.0 -a coralreefar
 ```
 
-The image must include this change (any `ghcr.io/costajohnt/coralreefar:latest`
+The image must include this change (any `ghcr.io/costajohnt/coralreefar:0.7.0`
 built after it merged).
 
 **The existing production DB binds on first enable.** The first boot with the
@@ -344,7 +346,7 @@ server. It never touches an existing DB file. So after losing the volume:
 
 ```sh
 fly volumes create reef_data --size 1 --region iad -a coralreefar
-fly deploy --image ghcr.io/costajohnt/coralreefar:latest -a coralreefar
+fly deploy --image ghcr.io/costajohnt/coralreefar:0.7.0 -a coralreefar
 fly logs -a coralreefar --no-tail | grep entrypoint   # "restored /data/reef.db from s3://..."
 ```
 

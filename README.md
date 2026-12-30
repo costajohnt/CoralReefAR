@@ -12,7 +12,7 @@ box behind Cloudflare Tunnel, or a $5/mo Fly.io VM, or anything in between.
 - **Live static preview**: <https://jcosta.tech/CoralReefAR/preview.html> —
   orbit-camera grid of all five procedurally-generated species. No server,
   no AR, no setup.
-- **Docker image**: `ghcr.io/costajohnt/coralreefar:latest` — multi-arch,
+- **Docker image**: `ghcr.io/costajohnt/coralreefar` — multi-arch,
   auto-published on version tags. `docker compose up -d` deploys the whole
   thing.
 - **Source of truth**: this repo. See [`PLAN.md`](./PLAN.md) for the
@@ -144,9 +144,9 @@ Vite serves additional entry points alongside the main AR app:
 
 - `GET  /healthz` — liveness
 - `GET  /api/reef` — full public reef state (no `deviceHash` ever leaves)
-- `POST /api/reef/polyp` — submit a polyp (rate-limited to one per device
-  per window when `RATE_LIMIT_MAX` is set; open by default while testing).
-  Optional `X-Reef-Owner` header: the device's owner token (SHA-256 of a
+- `POST /api/reef/polyp` — submit a polyp (at most `RATE_LIMIT_MAX` per
+  visitor per window; off unless set).
+  `X-Reef-Owner` header, required while that limit is on: the browser's owner token (SHA-256 of a
   random ID kept in localStorage); stored only as a further server-side hash
 - `GET  /api/reef/mine` — ids of the caller's live polyps (`X-Reef-Owner` required)
 - `POST /api/reef/polyp/:id/undo` — the owner undoes their most recent polyp
@@ -177,4 +177,4 @@ Default is 8th Wall if `window.XR8` is present, otherwise noop (useful on deskto
 
 `?tracker=webxr` (experimental, off by default, #116) tries markerless placement on Android Chrome: a WebXR `immersive-ar` session with hit-test, where you point at the floor and tap to place the reef. A ring shows where it will land, and the status line says when no surface has been found yet. Where the browser supports `anchors`, the reef follows an `XRAnchor` so the phone can correct drift; otherwise it stays at the pose from the tap. A device without WebXR `immersive-ar` (iOS Safari, desktop) or one that refuses hit-test falls back to the marker path, as if the param were `auto`. The tree reef ignores it.
 
-The client loads the self-hosted `@8thwall/engine-binary` from jsDelivr — no account, no appKey, no phone-home, and the hosted `apps.8thwall.com` path is gone (retired Feb 28, 2026). See [`NEXT_STEPS.md`](./NEXT_STEPS.md) for the binary-EOL notes.
+The client loads `@8thwall/engine-binary` from the jsDelivr CDN with its hash pinned. It needs no 8th Wall account, but phones need internet access. The engine is no longer developed; see [`NEXT_STEPS.md`](./NEXT_STEPS.md#known-limitations).

@@ -18,8 +18,9 @@ app = "coralreefar"
 primary_region = "iad"
 
 [build]
-  # Use the image we already publish to GHCR instead of rebuilding on Fly.
-  image = "ghcr.io/costajohnt/coralreefar:latest"
+  # Use the image we already publish to GHCR instead of rebuilding on Fly. The
+  # "Fly deploy" workflow passes its own version; this is for `fly deploy`.
+  image = "ghcr.io/costajohnt/coralreefar:0.7.0"
 
 [env]
   PORT = "8787"

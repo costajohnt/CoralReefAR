@@ -52,5 +52,6 @@ Out of scope:
   the dev default; change it in `.env`.
 - Put the service behind Cloudflare Tunnel (recommended) or another
   reverse proxy. Don't expose `:8787` directly to the internet.
-- Back up `data/reef.db` on a cron; the SQLite `.backup` command is
-  safe against a live writer.
+- Turn on the built-in Litestream backups (see `docs/runbook.md`,
+  "Backups"). Without a bucket, run the SQLite `.backup` command on a
+  schedule; it is safe while the server is writing.

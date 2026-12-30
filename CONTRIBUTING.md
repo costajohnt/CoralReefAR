@@ -122,9 +122,12 @@ packages are `private` and never published to a registry, so that field has no
 consumer; it stays at `0.1.0` deliberately. Do not bump it per release, and
 don't treat a mismatch between it and the latest tag as a bug.
 
-When tagging a release, the only doc to update is `CHANGELOG.md`: move the
-`[Unreleased]` notes under a new `[X.Y.Z]` heading dated the same day as the
-tag. Merge that before tagging: the release stops without it.
+Before tagging, merge one PR that:
+
+- moves the `[Unreleased]` notes in `CHANGELOG.md` under a new `[X.Y.Z]`
+  heading dated the same day as the tag (the release stops without it)
+- sets the new version in `docker-compose.yml`, `fly.toml` and the commands in
+  `docs/runbook.md`
 
 To put a released version on Fly, run the `Fly deploy` workflow and enter the
 version. It never deploys `latest`.
