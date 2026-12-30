@@ -45,7 +45,8 @@ export function generateEncrusting(rng: RNG, baseColor: Rgb): GeneratedPolyp {
     const a = 0;
     const b = 1 + i;
     const c = 1 + ((i + 1) % radial);
-    indices.push(a, b, c);
+    // Counter-clockwise from above: theta runs +X to +Z, so c comes before b.
+    indices.push(a, c, b);
   }
   for (let ring = 0; ring < rings - 1; ring++) {
     const ringStart = 1 + ring * radial;
@@ -55,7 +56,7 @@ export function generateEncrusting(rng: RNG, baseColor: Rgb): GeneratedPolyp {
       const b = ringStart + ((i + 1) % radial);
       const c = nextStart + i;
       const d = nextStart + ((i + 1) % radial);
-      indices.push(a, c, d, a, d, b);
+      indices.push(a, d, c, a, b, d);
     }
   }
 

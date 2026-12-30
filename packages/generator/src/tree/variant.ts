@@ -417,7 +417,7 @@ export function emitFrustum(
       const b = ringB + i;
       const c = ringA + iNext;
       const d = ringB + iNext;
-      indices.push(a, b, d, a, d, c);
+      indices.push(a, d, b, a, c, d);
     }
   }
 
