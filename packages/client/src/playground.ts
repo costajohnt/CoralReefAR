@@ -32,12 +32,18 @@ const scene = new Scene();
 installLighting(scene);
 scene.add(createPedestal());
 
+const LOAD_FAILED = 'Could not load the reef. Check your connection. Trying again…';
 const fish = new FishSchool();
 const live = new LiveReef({
   fish,
   healthEl: document.getElementById('reefHealth'),
   onLoaded: (state, first) => {
-    if (!first) return;
+    if (!first) {
+      // The counter may have counted these changes already.
+      void gallery?.refreshNow();
+      return;
+    }
+    if (hintEl.textContent === LOAD_FAILED) hintEl.textContent = 'Click the pedestal to place your polyp.';
     if (state.room) showRoomBadge(modeBadge, roomLabel(state.room));
     // Screen mode is a museum display: no per-visitor highlight.
     if (config.mode === 'interactive') void mine?.load();
@@ -47,7 +53,7 @@ const live = new LiveReef({
     if (e instanceof RoomError) showRoomBadge(modeBadge, e.message);
     hintEl.textContent = e instanceof RoomError
       ? e.message
-      : 'Could not load the reef. Check your connection. Trying again…';
+      : LOAD_FAILED;
   },
   onAdded: (polyp, node, arrived) => {
     if (!arrived) return;

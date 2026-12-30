@@ -6,7 +6,8 @@ import { throwIfRoomError } from './room.js';
 import { apiUrl } from './urls.js';
 
 export async function fetchReef(): Promise<ReefState> {
-  const r = await fetch(apiUrl('/reef'));
+  // Live changes wait for this, so a stalled request must end and be retried.
+  const r = await fetch(apiUrl('/reef'), { signal: AbortSignal.timeout(30_000) });
   await throwIfRoomError(r);
   if (!r.ok) throw new Error(`fetchReef ${r.status}`);
   return r.json() as Promise<ReefState>;

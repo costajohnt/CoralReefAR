@@ -21,7 +21,8 @@ export interface TreeFetchResult {
 }
 
 export async function fetchTree(): Promise<TreeFetchResult> {
-  const r = await fetch(apiUrl('/tree'));
+  // Live changes wait for this, so a stalled request must end and be retried.
+  const r = await fetch(apiUrl('/tree'), { signal: AbortSignal.timeout(30_000) });
   await throwIfRoomError(r);
   if (!r.ok) throw new Error(`fetchTree ${r.status}`);
   return r.json() as Promise<TreeFetchResult>;
